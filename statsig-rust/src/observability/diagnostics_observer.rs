@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use tokio::sync::Notify;
 
 use crate::{
     sdk_diagnostics::{
@@ -21,6 +22,11 @@ pub struct DiagnosticsEvent {
     pub key: Option<KeyType>,
 
     pub should_enqueue: bool,
+
+    /// Set when shutdown asks for the api_call window. Notified once it has
+    /// been sent, after every marker queued before this event.
+    #[serde(skip)]
+    pub api_call_markers_sent: Option<Arc<Notify>>,
 }
 
 pub struct DiagnosticsObserver {
@@ -41,6 +47,10 @@ impl DiagnosticsObserver {
         if event.should_enqueue {
             self.diagnostics_handler
                 .enqueue_diagnostics_event(event.context, event.key);
+        }
+        if let Some(sent) = event.api_call_markers_sent {
+            self.diagnostics_handler.send_api_call_markers();
+            sent.notify_one();
         }
     }
 }

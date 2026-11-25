@@ -104,6 +104,9 @@ const EVENT_QUEUE_OWNERSHIP_TRANSITIONING: u32 = 0;
 // Celery terminates worker-process-init handlers that block for roughly four
 // seconds. Keep explicit post-fork recovery inside that startup budget.
 const POST_FORK_RESTART_TIMEOUT: Duration = Duration::from_secs(3);
+/// The longest shutdown waits for diagnostics to take in queued api_call
+/// markers; never more than half of the caller's shutdown timeout.
+const API_CALL_MARKERS_SEND_TIMEOUT: Duration = Duration::from_millis(500);
 
 struct BackgroundTasksRestartGuard {
     restarting_epoch: Arc<AtomicU64>,
@@ -481,9 +484,6 @@ impl Statsig {
             "Shutting down Statsig with timeout {}ms",
             timeout.as_millis()
         );
-        // A sampled api_call window is otherwise only sent when the next one starts.
-        self.diagnostics.send_api_call_markers();
-
         let start = Instant::now();
         let shutdown_result = tokio::select! {
             () = tokio::time::sleep(timeout) => {
@@ -493,6 +493,9 @@ impl Statsig {
                 ))
             }
             sub_result = async {
+                // A sampled api_call window is otherwise only sent when the next one
+                // starts. Inside the timed block, so it counts against the caller's timeout.
+                self.send_api_call_markers_for_shutdown(timeout).await;
                 self.background_task_epochs.scheduling.stop_and_wait().await;
                 let id_list_shutdown: Pin<Box<_>> = if let Some(adapter) = &self.id_lists_adapter.inner {
                     adapter.shutdown(timeout)
@@ -746,6 +749,24 @@ struct ApiCallMarker {
 }
 
 impl Statsig {
+    /// Sends the open api_call window, including markers from calls that are
+    /// still queued for diagnostics, before the event logger shuts down.
+    async fn send_api_call_markers_for_shutdown(&self, shutdown_timeout: Duration) {
+        // Nearly always true: no sampled window recorded anything, so there is
+        // nothing to wait for and shutdown behaves as if diagnostics were off.
+        if !self.api_call_diagnostics.has_unsent_calls() {
+            return;
+        }
+        // Leave at least half of the shutdown budget for flushing events.
+        let wait = API_CALL_MARKERS_SEND_TIMEOUT.min(shutdown_timeout / 2);
+        let sent = self.ops_stats.request_api_call_markers_send();
+        if tokio::time::timeout(wait, sent.notified()).await.is_err() {
+            // The diagnostics observer is not running (e.g. background tasks
+            // never started), so send whatever has already arrived.
+            self.diagnostics.send_api_call_markers();
+        }
+    }
+
     /// Adds an api_call start marker if this call falls in a sampled window.
     /// Unsampled calls (nearly all of them) cost one atomic load.
     fn start_api_call(&self, key: KeyType, config_name: &str) -> Option<ApiCallMarker> {

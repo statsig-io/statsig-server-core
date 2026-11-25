@@ -143,6 +143,9 @@ impl Diagnostics {
         key: Option<KeyType>,
     ) -> Option<HashMap<String, String>> {
         let bucket = (context, MarkerGroup::new(context, key));
+        if context == ContextType::ApiCall {
+            self.api_call_diagnostics.mark_calls_sent();
+        }
         let markers = match self.marker_map.try_lock_for(Duration::from_secs(5)) {
             Some(mut map) => map.remove(&bucket)?,
             None => {
