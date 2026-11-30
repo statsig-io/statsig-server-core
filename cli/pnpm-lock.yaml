@@ -7,6 +7,7 @@ overrides:
   '@octokit/plugin-paginate-rest@>=9.3.0-beta.1 <11.4.1': '>=11.4.1'
   '@babel/helpers@<7.26.10': '>=7.26.10'
   '@isaacs/brace-expansion': '>=5.0.1'
+  markdown-it: ^14.3.3
 
 specifiers:
   '@esbuild/darwin-arm64': 0.23.1
@@ -2069,8 +2070,8 @@ packages:
       escape-string-regexp: 2.0.0
       js2xmlparser: 4.0.2
       klaw: 3.0.0
-      markdown-it: 14.1.1
-      markdown-it-anchor: 8.6.7_wg773fquoy4wilfex2mz75gfoa
+      markdown-it: 14.3.3
+      markdown-it-anchor: 8.6.7_omqczaao5f522wcrrdttl7ajhu
       marked: 4.3.0
       mkdirp: 1.0.4
       requizzle: 0.2.4
@@ -2159,8 +2160,8 @@ packages:
       type-check: 0.4.0
     dev: false
 
-  /linkify-it/5.0.0:
-    resolution: {integrity: sha512-5aHCbzQRADcdP+ATqnDuhhJ/MRIqDkZX5pyjFHRRysS8vZ5AbqGEoFIb6pYHPZ+L/OC2Lc+xT8uHVVR5CAK/wQ==}
+  /linkify-it/5.0.2:
+    resolution: {integrity: sha512-ONTm2jCMAVZjgQa/Fy1kScXsuOoF5NPTsoFBdE1KVIZ2vAh/r9+Bqo+0jINCBYnavTPQZz38QzFTme79ENoN3Q==}
     dependencies:
       uc.micro: 2.1.0
     dev: false
@@ -2193,23 +2194,23 @@ packages:
     engines: {node: 20 || >=22}
     dev: false
 
-  /markdown-it-anchor/8.6.7_wg773fquoy4wilfex2mz75gfoa:
+  /markdown-it-anchor/8.6.7_omqczaao5f522wcrrdttl7ajhu:
     resolution: {integrity: sha512-FlCHFwNnutLgVTflOYHPW2pPcl2AACqVzExlkGQNsi4CJgqOHN7YTgDd4LuhgN1BFO3TS0vLAruV1Td6dwWPJA==}
     peerDependencies:
       '@types/markdown-it': '*'
       markdown-it: '*'
     dependencies:
       '@types/markdown-it': 14.1.2
-      markdown-it: 14.1.1
+      markdown-it: 14.3.3
     dev: false
 
-  /markdown-it/14.1.1:
-    resolution: {integrity: sha512-BuU2qnTti9YKgK5N+IeMubp14ZUKUUw7yeJbkjtosvHiP0AZ5c8IAgEMk79D0eC8F23r4Ac/q8cAIFdm2FtyoA==}
+  /markdown-it/14.3.3:
+    resolution: {integrity: sha512-L//tDAkjTjJCU6pBUSBTgs3Kg4InVaZuUZog/b6V12UKhcDQ7S78877ibbCanRExwPuYP1CZD7Gd2dxSy1GXRg==}
     hasBin: true
     dependencies:
       argparse: 2.0.1
       entities: 4.5.0
-      linkify-it: 5.0.0
+      linkify-it: 5.0.2
       mdurl: 2.0.0
       punycode.js: 2.3.1
       uc.micro: 2.1.0
