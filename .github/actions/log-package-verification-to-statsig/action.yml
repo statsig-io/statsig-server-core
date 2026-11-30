@@ -25,21 +25,26 @@ runs:
   steps:
     - name: Log to Statsig (${{ inputs.event_name }})
       shell: bash
+      env:
+        SDK_KEY: ${{ inputs.sdk_key }}
+        PACKAGE: ${{ inputs.package }}
+        OS_TAG: ${{ inputs.os_tag }}
+        CONCLUSION: ${{ inputs.conclusion }}
       run: |
-        echo "package: ${{ inputs.package }}"
-        echo "os_tag: ${{ inputs.os_tag }}"
-        echo "conclusion: ${{ inputs.conclusion }}"
-        echo "run_id: ${{ github.run_id }}"
+        echo "package: $PACKAGE"
+        echo "os_tag: $OS_TAG"
+        echo "conclusion: $CONCLUSION"
+        echo "run_id: $GITHUB_RUN_ID"
 
         curl 'https://api.statsig.com/v1/rgstr' \
-          -H 'statsig-api-key: ${{ inputs.sdk_key }}' \
+          -H "statsig-api-key: $SDK_KEY" \
           -d '{ "events": [ { 
             "eventName": "sdk_package_verification", 
-            "value": "${{ inputs.conclusion }}", 
+            "value": "'"$CONCLUSION"'", 
             "metadata": {
-              "package": "${{ inputs.package }}",
-              "os_tag": "${{ inputs.os_tag }}",
-              "run_id": "${{ github.run_id }}"
+              "package": "'"$PACKAGE"'",
+              "os_tag": "'"$OS_TAG"'",
+              "run_id": "'"$GITHUB_RUN_ID"'"
             },
             "user": { "userID": "gh-package-verification" } } 
           ] }'

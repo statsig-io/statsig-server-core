@@ -127,6 +127,8 @@ jobs:
 
       - name: Perf Report
         shell: bash
+        env:
+          SHOULD_PERSIST: ${{ github.event_name == 'release' || github.ref_name == 'main' }}
         run: ./tore perf-report \
-          --should-persist ${{ github.event_name == 'release' || github.ref_name == 'main' }} \
-          --workflow-run-id ${{ github.run_id }}
+          --should-persist "$SHOULD_PERSIST" \
+          --workflow-run-id "$GITHUB_RUN_ID"

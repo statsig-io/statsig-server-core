@@ -27,8 +27,10 @@ runs:
   steps:
     - name: Echo Inputs
       shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
       run: |
-        echo "Target: ${{ inputs.target }}"
+        echo "Target: $TARGET"
 
     - name: Install Protoc
       uses: arduino/setup-protoc@v3
@@ -74,8 +76,12 @@ runs:
 
     - name: Build Napi
       shell: bash
+      env:
+        SKIP_JS_FLAG: ${{ !inputs.include_js_files && '--skip-js-optimizations' }}
+        TARGET: ${{ inputs.target }}
+        EXTRAS: ${{ inputs.extras }}
       run: |
         ./tore napi-build \
           --release \
-          ${{ !inputs.include_js_files && '--skip-js-optimizations' }} \
-          --target ${{ inputs.target }} ${{ inputs.extras }}
+          $SKIP_JS_FLAG \
+          --target "$TARGET" $EXTRAS

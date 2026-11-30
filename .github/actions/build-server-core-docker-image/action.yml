@@ -39,10 +39,13 @@ runs:
     - name: 'Compute Dockerfile Hash'
       id: compute_hash
       shell: bash
+      env:
+        DOCKERFILE_PATH: ${{ inputs.dockerfile_path }}
+        DOCKER_IMAGE_TAG: ${{ inputs.docker_image_tag }}
       run: |
-        md5hash=$(md5sum ${{ inputs.dockerfile_path }} | awk '{ print $1 }')
+        md5hash=$(md5sum "$DOCKERFILE_PATH" | awk '{ print $1 }')
         echo "md5hash: $md5hash"
-        imagetag="${{ inputs.docker_image_tag }}-$md5hash"
+        imagetag="$DOCKER_IMAGE_TAG-$md5hash"
         echo "MD5_IMAGE_TAG=$imagetag" >> $GITHUB_ENV
         echo "MD5_IMAGE_TAG: $imagetag"
 
@@ -95,6 +98,9 @@ runs:
 
     - name: 'Load Docker Image'
       shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        DOCKER_IMAGE_TAG: ${{ inputs.docker_image_tag }}
       run: |
-        docker pull --platform ${{ inputs.platform }} ${{ env.MD5_IMAGE_TAG }}
-        docker tag ${{ env.MD5_IMAGE_TAG }} ${{ inputs.docker_image_tag }}
+        docker pull --platform "$PLATFORM" "$MD5_IMAGE_TAG"
+        docker tag "$MD5_IMAGE_TAG" "$DOCKER_IMAGE_TAG"
