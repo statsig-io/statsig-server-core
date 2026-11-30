@@ -24,9 +24,11 @@ jobs:
       - name: Get Release Info
         id: get_release
         uses: actions/github-script@v6
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         with:
           script: |
-            const tag = '${{ github.event.inputs.release_tag }}';
+            const tag = process.env.RELEASE_TAG;
             const release = await github.rest.repos.getReleaseByTag({
               owner: context.repo.owner,
               repo: context.repo.repo,
