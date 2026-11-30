@@ -18,7 +18,7 @@
     "@eslint/js": "^9.14.0",
     "@octokit/auth-app": "^7.1.4",
     "@types/eslint__js": "^8.42.3",
-    "adm-zip": "^0.5.16",
+    "adm-zip": "^0.6.1",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
     "d3": "^7.9.0",

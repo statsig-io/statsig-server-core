@@ -19,7 +19,7 @@ specifiers:
   '@types/d3-dsv': ^3.0.7
   '@types/eslint__js': ^8.42.3
   '@types/jsdom': ^21.1.7
-  adm-zip: ^0.5.16
+  adm-zip: ^0.6.1
   chalk: ^5.3.0
   commander: ^12.1.0
   d3: ^7.9.0
@@ -46,7 +46,7 @@ dependencies:
   '@eslint/js': 9.39.4
   '@octokit/auth-app': 7.2.2
   '@types/eslint__js': 8.42.3
-  adm-zip: 0.5.17
+  adm-zip: 0.6.1
   chalk: 5.6.2
   commander: 12.1.0
   d3: 7.9.0
@@ -1205,9 +1205,9 @@ packages:
     hasBin: true
     dev: false
 
-  /adm-zip/0.5.17:
-    resolution: {integrity: sha512-+Ut8d9LLqwEvHHJl1+PIHqoyDxFgVN847JTVM3Izi3xHDWPE4UtzzXysMZQs64DMcrJfBeS/uoEP4AD3HQHnQQ==}
-    engines: {node: '>=12.0'}
+  /adm-zip/0.6.1:
+    resolution: {integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==}
+    engines: {node: '>=14.0'}
     dev: false
 
   /agent-base/7.1.4:
