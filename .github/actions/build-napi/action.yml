@@ -33,12 +33,12 @@ runs:
         echo "Target: $TARGET"
 
     - name: Install Protoc
-      uses: arduino/setup-protoc@v3
+      uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
       with:
         repo-token: ${{ inputs.gh_token }}
 
     - name: Setup Node
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: 20
         architecture: ${{ inputs.node_arch || '' }}
@@ -48,7 +48,7 @@ runs:
       run: cd cli && pnpm install
 
     - name: Install Rust Tools
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: stable
         targets: ${{ inputs.target }}
@@ -60,7 +60,7 @@ runs:
 
     - name: "[Linux-Musl] Add Zig Compiler"
       if: ${{ contains(inputs.target, 'musl') }}
-      uses: goto-bus-stop/setup-zig@v2
+      uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406 # v2
       with:
         version: 0.13.0
 
