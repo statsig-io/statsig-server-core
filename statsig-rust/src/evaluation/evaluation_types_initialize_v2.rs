@@ -19,6 +19,11 @@ pub struct BaseEvaluationInitV2 {
 #[skip_serializing_none]
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GateEvaluationInitV2 {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::evaluation::evaluation_types::is_false"
+    )]
+    pub skip_exposure: bool,
     #[serde(flatten)]
     pub base: BaseEvaluationInitV2,
 
@@ -30,7 +35,7 @@ pub struct GateEvaluationInitV2 {
 
 impl GCIRHashable for GateEvaluationInitV2 {
     fn create_hash(&self, name: &InternedString) -> u64 {
-        let hash_array = vec![
+        let mut hash_array = vec![
             name.hash,
             match self.value {
                 Some(true) => 1,
@@ -42,6 +47,9 @@ impl GCIRHashable for GateEvaluationInitV2 {
             },
             hash_secondary_exposures(&self.base.secondary_exposures),
         ];
+        if self.skip_exposure {
+            hash_array.push(1);
+        }
         hashing::hash_one(hash_array)
     }
 }

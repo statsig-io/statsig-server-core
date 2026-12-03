@@ -1705,7 +1705,7 @@ impl Statsig {
         if disable_exposure_logging {
             log_d!(TAG, "Exposure logging is disabled for gate {}", gate_name);
             self.event_logger.increment_non_exposure_checks(gate_name);
-        } else {
+        } else if !evaluation.as_ref().is_some_and(|gate| gate.skip_exposure) {
             self.event_logger.enqueue(EnqueueGateExpoOp {
                 exposure_time: Utc::now().timestamp_millis() as u64,
                 user: &user_internal,
@@ -1744,7 +1744,7 @@ impl Statsig {
         if disable_exposure_logging {
             log_d!(TAG, "Exposure logging is disabled for gate {}", gate_name);
             self.event_logger.increment_non_exposure_checks(gate_name);
-        } else {
+        } else if !evaluation.as_ref().is_some_and(|gate| gate.skip_exposure) {
             self.event_logger.enqueue(EnqueueGateExpoOp {
                 exposure_time: Utc::now().timestamp_millis() as u64,
                 user: &user_internal,
@@ -2234,7 +2234,7 @@ impl Statsig {
         if options.disable_exposure_logging {
             log_d!(TAG, "Exposure logging is disabled for gate {}", gate_name);
             self.event_logger.increment_non_exposure_checks(gate_name);
-        } else {
+        } else if !evaluation.as_ref().is_some_and(|gate| gate.skip_exposure) {
             self.event_logger.enqueue(EnqueueExposureOp::gate_exposure(
                 &user_internal,
                 &interned_gate_name,

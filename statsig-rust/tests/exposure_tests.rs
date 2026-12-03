@@ -16,6 +16,184 @@ const SEC_EXPO_AS_PRIMARY_FLAG: &str = "sec_expo_as_primary:abc123";
 const SEC_EXPO_AS_PRIMARY_FLAG_BUCKET: u64 = 307;
 
 #[tokio::test]
+async fn test_skip_gate_exposure_events_iff_fully_launched_and_project_logging_is_off() {
+    use utils::mock_scrapi::{
+        decompress_body, Endpoint, EndpointStub, Method, MockScrapi, StubData,
+    };
+
+    for (setting, dcs, expected_gates) in [
+        (
+            "on",
+            include_str!("data/gate_logging_on.json"),
+            vec!["fully_launched", "gate", "gate2"],
+        ),
+        (
+            "off",
+            include_str!("data/gate_logging_off.json"),
+            vec!["gate", "gate2"],
+        ),
+    ] {
+        let server = MockScrapi::new().await;
+        server
+            .stub(EndpointStub {
+                response: StubData::String(dcs.into()),
+                ..EndpointStub::with_endpoint(Endpoint::DownloadConfigSpecs)
+            })
+            .await;
+        server
+            .stub(EndpointStub {
+                method: Method::POST,
+                response: StubData::String(r#"{"success":true}"#.into()),
+                ..EndpointStub::with_endpoint(Endpoint::LogEvent)
+            })
+            .await;
+        let sdk = Statsig::new(
+            &format!("secret-gate-logging-{setting}"),
+            Some(Arc::new(StatsigOptions {
+                specs_url: Some(server.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
+                log_event_url: Some(server.url_for_endpoint(Endpoint::LogEvent)),
+                ..StatsigOptions::new()
+            })),
+        );
+        sdk.initialize().await.unwrap();
+
+        // Exercise both outcomes of the 50% rule and check every user's transmitted events.
+        let mut half_outcomes = HashSet::new();
+        for id in 0..32 {
+            let user = StatsigUser::with_user_id(format!("user-{id}"));
+            assert!(!sdk.check_gate(&user, "gate"));
+            half_outcomes.insert(sdk.check_gate(&user, "gate2"));
+            assert!(sdk.check_gate(&user, "fully_launched"));
+        }
+        assert_eq!(half_outcomes.len(), 2);
+        sdk.flush_events().await;
+
+        let mut sent_by_user = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for request in server.get_requests_for_endpoint(Endpoint::LogEvent) {
+            let body: Value = serde_json::from_slice(&decompress_body(&request.body)).unwrap();
+            for event in body["events"].as_array().unwrap() {
+                if event["eventName"] == "statsig::gate_exposure" {
+                    sent_by_user
+                        .entry(event["user"]["userID"].as_str().unwrap().into())
+                        .or_default()
+                        .push(event["metadata"]["gate"].as_str().unwrap().into());
+                }
+            }
+        }
+        assert!(server.times_called_for_endpoint(Endpoint::DownloadConfigSpecs) > 0);
+        assert_eq!(sent_by_user.len(), 32);
+        for (id, mut gates) in sent_by_user {
+            gates.sort();
+            assert_eq!(gates, expected_gates, "logging {setting}, {id}");
+        }
+        sdk.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn test_gate_exposures_stop_at_full_rollout_and_resume_after_rollback() {
+    use utils::mock_scrapi::{
+        decompress_body, Endpoint, EndpointStub, Method, MockScrapi, StubData,
+    };
+
+    let mut specs: Value =
+        serde_json::from_str(include_str!("data/gate_logging_off.json")).unwrap();
+    let partial = specs["feature_gates"]["gate2"].clone();
+    let mut full = partial.clone();
+    full["rules"][0]["passPercentage"] = json!(100);
+    full["skipExposure"] = specs["feature_gates"]["fully_launched"]["skipExposure"].clone();
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let adapter = Arc::new(MockSpecsAdapter::with_data(file.path().to_str().unwrap()));
+    let server = MockScrapi::new().await;
+    server
+        .stub(EndpointStub {
+            method: Method::POST,
+            response: StubData::String(r#"{"success":true}"#.into()),
+            ..EndpointStub::with_endpoint(Endpoint::LogEvent)
+        })
+        .await;
+    let sdk = Statsig::new(
+        "secret-rollout-rollback",
+        Some(Arc::new(StatsigOptions {
+            specs_adapter: Some(adapter.clone()),
+            log_event_url: Some(server.url_for_endpoint(Endpoint::LogEvent)),
+            ..StatsigOptions::new()
+        })),
+    );
+
+    for (phase, mut gate) in [partial.clone(), full, partial].into_iter().enumerate() {
+        let version = phase as u32 + 1;
+        gate["version"] = json!(version);
+        specs["feature_gates"]["gate2"] = gate;
+        specs["time"] = json!(100 + phase);
+        std::fs::write(file.path(), specs.to_string()).unwrap();
+        if phase == 0 {
+            sdk.initialize().await.unwrap();
+        } else {
+            adapter.resync().await.unwrap();
+        }
+
+        server.clear_requests();
+        // A fresh user prevents exposure deduplication from masking either transition.
+        let user = StatsigUser::with_user_id(format!("phase-{phase}"));
+        let checked = sdk.get_feature_gate(&user, "gate2");
+        assert_eq!(checked.details.version, Some(version));
+        if phase == 1 {
+            assert!(checked.value);
+        }
+        sdk.check_gate(&user, "gate"); // Positive control for every flush.
+        sdk.flush_events().await;
+
+        let mut sent = Vec::new();
+        for request in server.get_requests_for_endpoint(Endpoint::LogEvent) {
+            let body: Value = serde_json::from_slice(&decompress_body(&request.body)).unwrap();
+            for event in body["events"].as_array().unwrap() {
+                if event["eventName"] == "statsig::gate_exposure" {
+                    sent.push(event["metadata"]["gate"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        sent.sort();
+        let expected = if phase == 1 {
+            vec!["gate"]
+        } else {
+            vec!["gate", "gate2"]
+        };
+        assert_eq!(sent, expected, "published gate version {version}");
+    }
+    sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn test_gate_with_skip_exposure_still_evaluates() {
+    let mut specs: Value = serde_json::from_str(include_str!("data/eval_proj_dcs.json")).unwrap();
+    let gates = specs["feature_gates"].as_object_mut().unwrap();
+    let mut silent = gates["test_public"].clone();
+    silent["skipExposure"] = json!(true);
+    gates.insert("silent_gate".into(), silent);
+    let adapter = Arc::new(MockSpecsAdapter::with_json_data(specs.to_string()));
+    let logger = Arc::new(MockEventLoggingAdapter::new());
+    let statsig = create_statsig(&adapter, &logger);
+    let user = StatsigUser::with_user_id("a_user_id");
+
+    statsig.initialize().await.unwrap();
+    assert!(statsig.check_gate(&user, "silent_gate"));
+    assert!(statsig.get_feature_gate(&user, "silent_gate").value);
+    assert!(statsig.check_gate(&user, "test_public"));
+    statsig.flush_events().await;
+
+    let payloads = logger.logged_payloads.lock().unwrap();
+    let gates: Vec<_> = payloads
+        .iter()
+        .flat_map(|payload| payload.events.as_array().unwrap())
+        .filter(|event| event["eventName"] == "statsig::gate_exposure")
+        .map(|event| event["metadata"]["gate"].as_str().unwrap())
+        .collect();
+    assert_eq!(gates, ["test_public"]);
+}
+
+#[tokio::test]
 async fn test_gate_exposures_initialized() {
     let logging_adapter = Arc::new(MockEventLoggingAdapter::new());
     let specs_adapter = create_bootrapped_specs_adapter();

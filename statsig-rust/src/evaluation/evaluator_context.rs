@@ -139,6 +139,7 @@ impl<'a> EvaluatorContext<'a> {
 
     pub fn finalize_evaluation(&mut self, spec: &Spec, rule: Option<&Rule>) {
         self.result.sampling_rate = rule.and_then(|r| r.sampling_rate);
+        self.result.skip_exposure = spec.skip_exposure == Some(true);
         self.result.forward_all_exposures = spec.forward_all_exposures;
 
         if self.nested_count > 0 {

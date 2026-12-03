@@ -55,6 +55,8 @@ pub struct Spec {
     pub forward_all_exposures: ::core::option::Option<bool>,
     #[prost(string, repeated, tag = "14")]
     pub fields_used: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bool, optional, tag = "15")]
+    pub skip_exposure: ::core::option::Option<bool>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Rule {
