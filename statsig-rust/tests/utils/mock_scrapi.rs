@@ -225,7 +225,7 @@ impl MockScrapi {
     }
 }
 
-fn get_non_diagnostics_logged_event_count(body: &Vec<u8>) -> u64 {
+fn get_non_diagnostics_logged_event_count(body: &[u8]) -> u64 {
     let uncompressed_body = decompress_body(body);
     let body_json: Value = serde_json::from_slice(&uncompressed_body).unwrap();
 
