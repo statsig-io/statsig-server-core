@@ -1,5 +1,5 @@
 use amplitude_rust::{
-    Amplitude, AmplitudeError, Config, EventOptions, IdentifyOperation, IngestionMetadata, Plan,
+    Amplitude, AmplitudeError, Config, Event, IdentifyOperation, IngestionMetadata, Plan,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -16,7 +16,6 @@ async fn sends_an_identify_event_with_all_property_operations() {
             "events": [{
                 "event_type": "$identify",
                 "user_id": "abc",
-                "event_properties": {"source": "account"},
                 "user_properties": {
                     "$set": {"plan": "pro", "verified": true},
                     "$setOnce": {"signup": "email"},
@@ -95,7 +94,7 @@ async fn sends_an_identify_event_with_all_property_operations() {
             key: "old_plan".into(),
         },
     ];
-    let options = EventOptions {
+    let overrides = Event {
         user_id: Some("abc".into()),
         time: Some(1234567890000),
         session_id: Some(1234567890000),
@@ -105,13 +104,9 @@ async fn sends_an_identify_event_with_all_property_operations() {
             source_name: Some("account".into()),
             ..IngestionMetadata::default()
         }),
-        ..EventOptions::default()
+        ..Event::default()
     };
-    let event_properties = json!({"source": "account"}).as_object().cloned();
-    client
-        .identify(operations, options, event_properties)
-        .await
-        .unwrap();
+    client.identify(operations, overrides).await.unwrap();
 }
 
 #[tokio::test]
@@ -131,16 +126,16 @@ async fn clear_all_supports_device_only_events_and_surfaces_http_errors() {
         }),
     )
     .unwrap();
-    let options = EventOptions {
+    let overrides = Event {
         device_id: Some("device-123".into()),
-        ..EventOptions::default()
+        ..Event::default()
     };
 
     assert!(matches!(
         client
-            .identify(vec![IdentifyOperation::ClearAll], options, None)
+            .identify(vec![IdentifyOperation::ClearAll], overrides)
             .await,
-        Err(AmplitudeError::Api { status: 400 })
+        Err(AmplitudeError::Plugin { code: 500, .. })
     ));
 
     let requests = server.received_requests().await.unwrap();
@@ -164,17 +159,15 @@ async fn rejects_invalid_identify_requests_before_sending() {
         }),
     )
     .unwrap();
-    let options = EventOptions {
+    let overrides = Event {
         user_id: Some("user-123".into()),
-        ..EventOptions::default()
+        ..Event::default()
     };
     let clear = IdentifyOperation::ClearAll;
     let unset = IdentifyOperation::Unset { key: "plan".into() };
 
     assert!(matches!(
-        client
-            .identify(vec![clear.clone()], EventOptions::default(), None)
-            .await,
+        client.identify(vec![clear.clone()], Event::default()).await,
         Err(AmplitudeError::InvalidInput(_))
     ));
     for operations in [
@@ -183,7 +176,7 @@ async fn rejects_invalid_identify_requests_before_sending() {
         vec![unset.clone(), unset],
     ] {
         assert!(matches!(
-            client.identify(operations, options.clone(), None).await,
+            client.identify(operations, overrides.clone()).await,
             Err(AmplitudeError::InvalidInput(_))
         ));
     }

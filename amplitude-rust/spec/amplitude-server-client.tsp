@@ -65,9 +65,22 @@ model Config {
   /** Server HTTP request timeout in milliseconds. */
   @minValue(1)
   timeout_ms?: uint64 = 10000;
+  /** Delay before retrying a throttled event, in milliseconds. */
+  throttle_timeout_millis?: uint64 = 30000;
 }
 
-model EventOptions {
+union GroupName {
+  single: string,
+  multiple: string[],
+}
+
+model Event {
+  event_type: string;
+  event_properties?: JsonObject;
+  user_properties?: JsonObject;
+  groups?: Record<GroupName>;
+  group_properties?: JsonObject;
+  library?: string;
   user_id?: string;
   device_id?: string;
   /** Event time in milliseconds since the Unix epoch. */
@@ -106,21 +119,6 @@ model EventOptions {
   partner_id?: string;
   version_name?: string;
   user_agent?: string;
-}
-
-union GroupName {
-  single: string,
-  multiple: string[],
-}
-
-model Event {
-  event_type: string;
-  options: EventOptions;
-  event_properties?: JsonObject;
-  user_properties?: JsonObject;
-  groups?: Record<GroupName>;
-  group_properties?: JsonObject;
-  library?: string;
 }
 
 model Result {

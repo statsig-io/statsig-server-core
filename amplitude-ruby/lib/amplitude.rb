@@ -19,8 +19,8 @@ class Amplitude
 
   attr_reader :configuration
 
-  def initialize(api_key, configuration = nil, **configuration_overrides)
-    @configuration = Configuration.new(api_key, merge_options(configuration, configuration_overrides))
+  def initialize(api_key, configuration = nil)
+    @configuration = Configuration.new(api_key, configuration || {})
     @timeline = Timeline.new
     @timeline.setup(self)
     add(AmplitudeDestinationPlugin.new)
@@ -45,40 +45,26 @@ class Amplitude
     @timeline.shutdown
   end
 
-  def track(event = {}, callback: nil, **fields, &block)
-    payload = event.is_a?(Hash) ? event.transform_keys(&:to_s) : { 'event_type' => event }
-    payload.merge!(fields.transform_keys(&:to_s))
-    options = payload.delete('options')
-    event = payload.slice(*Payload::EVENT_FIELDS)
-    complete(event, callback || block) do
-      event['options'] = merge_options(options, payload.except(*Payload::EVENT_FIELDS))
-      event.replace(Payload.event(event))
-    end
+  def track(event_type, **event_options, &block)
+    event = { 'event_type' => event_type }.merge(event_options.transform_keys(&:to_s).except('event_type'))
+    complete(event, block) { event.replace(Payload.event(event)) }
   end
 
-  def identify(operations, options = nil, event_properties: nil, callback: nil, **option_overrides, &block)
-    event = { 'event_type' => '$identify', 'event_properties' => event_properties }
-    callback ||= block
+  def identify(identity_operations, **event_options, &block)
+    event = { 'event_type' => '$identify' }
+    event.merge!(event_options.transform_keys(&:to_s).except('event_type', 'user_properties'))
     begin
-      event['options'] = merge_options(options, option_overrides)
-      begin
-        event['user_properties'] = Identify.user_properties(operations)
-      rescue Error
-        raise unless @configuration.opt_out
-      end
+      event['user_properties'] = Identify.user_properties(identity_operations)
     rescue Error => failure
-      callback&.call(event.compact, failure.status_code, failure.message)
-      raise
+      unless @configuration.opt_out
+        block&.call(event.compact, failure.status_code, failure.message)
+        raise
+      end
     end
-    track(event, callback: callback)
+    track('$identify', **event.except('event_type'), &block)
   end
 
   private
-
-  def merge_options(options, overrides)
-    options = Payload.object(options, 'options') unless options.nil?
-    (options || {}).transform_keys(&:to_s).merge(overrides.transform_keys(&:to_s))
-  end
 
   def complete(event, callback)
     error = nil
@@ -102,7 +88,7 @@ class Amplitude
   end
 
   def delivery_error(result)
-    return if result.code == 200 || (result.code.zero? && result.message.empty?)
+    return if (200...400).cover?(result.code) || (result.code.zero? && result.message.empty?)
 
     Error.new(result.message, status_code: result.code)
   end

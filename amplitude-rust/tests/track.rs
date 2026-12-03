@@ -1,13 +1,11 @@
-use amplitude_rust::{
-    Amplitude, AmplitudeError, Config, Event, EventOptions, GroupName, IdentifyOperation,
-};
+use amplitude_rust::{Amplitude, AmplitudeError, Config, Event, GroupName, IdentifyOperation};
 use serde_json::{json, Value};
 use uuid::Uuid;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
-async fn sends_a_track_event_with_event_options() {
+async fn sends_a_track_event_with_all_fields() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/2/httpapi"))
@@ -41,15 +39,12 @@ async fn sends_a_track_event_with_event_options() {
     )
     .unwrap();
     let event = Event {
-        options: EventOptions {
-            user_id: Some("user-123".into()),
-            time: Some(1234567890000),
-            session_id: Some(1234567890000),
-            insert_id: Some("event-123".into()),
-            product_id: Some("shirt".into()),
-            revenue_type: Some("purchase".into()),
-            ..EventOptions::default()
-        },
+        user_id: Some("user-123".into()),
+        time: Some(1234567890000),
+        session_id: Some(1234567890000),
+        insert_id: Some("event-123".into()),
+        product_id: Some("shirt".into()),
+        revenue_type: Some("purchase".into()),
         event_properties: json!({"total": 29.99, "items": ["shirt"]})
             .as_object()
             .cloned(),
@@ -69,8 +64,8 @@ async fn sends_a_track_event_with_event_options() {
         ..Event::new("Purchase Completed")
     };
     let sdk_payload = serde_json::to_value(&event).unwrap();
-    assert_eq!(sdk_payload["options"]["product_id"], "shirt");
-    assert_eq!(sdk_payload["options"]["revenue_type"], "purchase");
+    assert_eq!(sdk_payload["product_id"], "shirt");
+    assert_eq!(sdk_payload["revenue_type"], "purchase");
     assert_eq!(client.track(event).await.unwrap(), 200);
 }
 
@@ -80,7 +75,7 @@ async fn validates_track_requests_and_reports_http_errors() {
     Mock::given(method("POST"))
         .and(path("/2/httpapi"))
         .respond_with(ResponseTemplate::new(400))
-        .expect(1)
+        .expect(3)
         .mount(&server)
         .await;
     let client = Amplitude::new(
@@ -98,18 +93,24 @@ async fn validates_track_requests_and_reports_http_errors() {
         Err(AmplitudeError::InvalidInput(_))
     ));
     let mut event = Event::new("");
-    event.options.device_id = Some("device-123".into());
+    event.device_id = Some("device-123".into());
     assert!(matches!(
         client.track(event.clone()).await,
         Err(AmplitudeError::InvalidInput(_))
     ));
     event.event_type = "Purchase Completed".into();
-    assert!(matches!(
-        client.track(event).await,
-        Err(AmplitudeError::Api { status: 400 })
-    ));
+    let error = client.track(event).await.unwrap_err();
+    assert_eq!(error.status_code(), 500);
+    assert_eq!(
+        error.to_string(),
+        "Event rejected due to exceeded retry count"
+    );
 
     let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests
+        .iter()
+        .all(|request| request.body == requests[0].body));
     let payload: Value = serde_json::from_slice(&requests[0].body).unwrap();
     let event = &payload["events"][0];
     assert_eq!(event["device_id"], "device-123");
@@ -148,18 +149,14 @@ async fn flushes_track_and_identify_together_and_reuses_payload_on_retry() {
         }),
     )
     .unwrap();
-    let options = EventOptions {
-        user_id: Some("user-123".into()),
-        ..EventOptions::default()
-    };
     let event = Event {
-        options: options.clone(),
+        user_id: Some("user-123".into()),
         ..Event::new("Purchase Completed")
     };
     let delivery = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        assert_eq!(client.track(event).await.unwrap(), 0);
+        assert_eq!(client.track(event.clone()).await.unwrap(), 0);
         client
-            .identify_with_result(vec![IdentifyOperation::ClearAll], options, None)
+            .identify_with_result(vec![IdentifyOperation::ClearAll], event)
             .await
     })
     .await
@@ -198,7 +195,7 @@ async fn flushes_a_partial_queue_at_the_interval() {
     )
     .unwrap();
     let mut event = Event::new("App Opened");
-    event.options.device_id = Some("device-123".into());
+    event.device_id = Some("device-123".into());
     let start = std::time::Instant::now();
     let delivery = tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -230,12 +227,8 @@ async fn returns_before_a_five_second_interval_and_drains_on_flush_and_shutdown(
         }),
     )
     .unwrap();
-    let options = EventOptions {
-        device_id: Some("device-123".into()),
-        ..EventOptions::default()
-    };
     let event = Event {
-        options: options.clone(),
+        device_id: Some("device-123".into()),
         ..Event::new("App Opened")
     };
     let queued = tokio::time::timeout(Duration::from_secs(1), client.track(event.clone()))
@@ -248,10 +241,10 @@ async fn returns_before_a_five_second_interval_and_drains_on_flush_and_shutdown(
     let results = tokio::time::timeout(Duration::from_secs(2), client.flush())
         .await
         .unwrap();
-    assert_eq!(results[0][0].as_ref().unwrap(), &200);
+    assert_eq!(results[0][0].as_ref().unwrap().code, 200);
     let queued = tokio::time::timeout(
         Duration::from_secs(1),
-        client.identify(vec![IdentifyOperation::ClearAll], options, None),
+        client.identify(vec![IdentifyOperation::ClearAll], event.clone()),
     )
     .await
     .unwrap()
@@ -260,7 +253,7 @@ async fn returns_before_a_five_second_interval_and_drains_on_flush_and_shutdown(
     let results = tokio::time::timeout(Duration::from_secs(2), client.shutdown())
         .await
         .unwrap();
-    assert_eq!(results[0][0].as_ref().unwrap(), &200);
+    assert_eq!(results[0][0].as_ref().unwrap().code, 200);
     assert!(matches!(
         client.track(event).await,
         Err(AmplitudeError::Closed)

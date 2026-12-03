@@ -1,6 +1,6 @@
 # Amplitude Client class
 
-This document describes the implementation of an Amplitude analytics client. The general structure of this is that the Client is a "class" that is instantiated with an api_key.
+Instances of the Amplitude Client class have an Amplitude API Key that's associated with a project. And has a set of other configurations that describe the behaviour of the object.
 
 Types are defined in the [TypeSpec models](amplitude-server-client.tsp).
 
@@ -8,7 +8,7 @@ Types are defined in the [TypeSpec models](amplitude-server-client.tsp).
 
 | Input | Type | Required | Behavior |
 | --- | --- | --- | --- |
-| `api_key` | `string` | Yes | The api key of amplitude project. Must be set properly before tracking events |
+| `api_key` | `string` | Yes | The api key of amplitude project. |
 | `configuration` | `Config` | No | Configuration fields for the client.  |
 
 ## methods
@@ -20,16 +20,15 @@ Submits one analytics event.
 | Parameter | Type | Required | Behavior |
 | --- | --- | --- | --- |
 | `event` | `Event` | Yes | The event to submit. |
-| `callback` | `function(event: Event, statusCode: int, message?: string)` | No | Reports success or failure with the original event, status code, and optional error message. Client implementations should not necessarily implement this parameter, but rather use whichever asynchronous pattern is appropriate for the language it's developed in. |
+| `callback` | `function(event: Event, statusCode: int, message?: string)` | No | Reports success or failure with the original event, status code, and optional error message. Client implementations should not necessarily implement this as a functional parameter, but rather use whichever asynchronous pattern is appropriate for the language it's developed in. |
 
 ### `identify`
 
-Uses `track` to submit an event with `event_type` set to `$identify`.
+Submit an analytics event with `event_type="$identify"`. Populates the `user_properties` object, and is meant to set the identity of the user. Also extends the object with what's defined in `event_options`, if available.
 
 | Parameter | Type | Required | Behavior |
 | --- | --- | --- | --- |
-| `operations` | `Identify` | Yes | Operations used to populate `user_properties` on the event. |
-| `options` | `EventOptions` | Yes | Supplies the user's identity and other event options. |
-| `event_properties` | `JsonObject` | No | Additional properties attached to the event. |
-| `callback` | `function(event: Event, statusCode: int, message?: string)` | No | Reports success or failure with the generated `$identify` event, status code, and optional error message. Same as "track.callback". |
+| `identity_operations` | `Identify` | Yes | Operations used to populate `user_properties` on the event. |
+| `event_options` | `EventOptions` | Yes | Supplies additional event options.  |
+| `callback` | `function(event: Event, statusCode: int, message?: string)` | No | (same as `.track`) |
 

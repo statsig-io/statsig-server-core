@@ -10,14 +10,15 @@ class Amplitude
 
     attr_reader :api_key, :opt_out, :server_url, :server_zone, :use_batch, :timeout_ms,
                 :flush_interval_millis, :flush_queue_size, :flush_max_retries, :plan,
-                :ingestion_metadata, :log_level, :instance_name, :logger, :upload_uri
+                :ingestion_metadata, :log_level, :instance_name, :logger, :upload_uri,
+                :throttle_timeout_millis
 
     def initialize(api_key, config)
-      unless api_key.is_a?(String) && !api_key.strip.empty?
-        raise Error, 'api_key must be a nonblank string'
+      unless api_key.nil? || api_key.is_a?(String)
+        raise Error, 'api_key must be a string'
       end
 
-      @api_key = api_key.dup
+      @api_key = api_key.to_s.dup
       config = Payload.snapshot(config).compact
       @opt_out = boolean(config.fetch('opt_out', false), 'opt_out')
       @use_batch = boolean(config.fetch('use_batch', false), 'use_batch')
@@ -31,6 +32,10 @@ class Amplitude
       @timeout_ms = config.fetch('timeout_ms', 10_000)
       unless @timeout_ms.is_a?(Integer) && (1...2**64).cover?(@timeout_ms)
         raise Error, 'timeout_ms must be a positive integer'
+      end
+      @throttle_timeout_millis = config.fetch('throttle_timeout_millis', 30_000)
+      unless @throttle_timeout_millis.is_a?(Integer) && (0...2**64).cover?(@throttle_timeout_millis)
+        raise Error, 'throttle_timeout_millis must be a nonnegative integer'
       end
 
       interval = config.fetch('flush_interval_millis', 0)

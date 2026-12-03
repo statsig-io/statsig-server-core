@@ -1,4 +1,4 @@
-use amplitude_rust::{Amplitude, Config, Event, EventOptions, IdentifyOperation, ServerZone};
+use amplitude_rust::{Amplitude, Config, Event, IdentifyOperation, ServerZone};
 use serde_json::json;
 use std::{
     env,
@@ -15,15 +15,12 @@ async fn sends_live_identify_and_track() {
     let run_id = format!("rust-{}", Uuid::new_v4());
     let user_id = format!("sdk-smoke-{run_id}");
     println!("Rust smoke run {run_id}, user ID {user_id}");
-    let options = EventOptions {
+    let user = Event {
         user_id: Some(user_id),
-        ..EventOptions::default()
+        ..Event::default()
     };
-    let properties = json!({"smoke_run_id": run_id, "sdk": "rust"})
-        .as_object()
-        .cloned();
     let track_event = |number| Event {
-        options: options.clone(),
+        user_id: user.user_id.clone(),
         event_properties: json!({"smoke_run_id": run_id, "sdk": "rust", "track_number": number})
             .as_object()
             .cloned(),
@@ -36,13 +33,7 @@ async fn sends_live_identify_and_track() {
             key: "sdk_smoke_run_id".into(),
             value: json!(run_id),
         }];
-        assert_eq!(
-            client
-                .identify(operations, options.clone(), properties.clone())
-                .await
-                .unwrap(),
-            0
-        );
+        assert_eq!(client.identify(operations, user.clone()).await.unwrap(), 0);
         for number in 1..=2 {
             assert_eq!(client.track(track_event(number)).await.unwrap(), 0);
         }
@@ -71,10 +62,7 @@ async fn sends_live_event_on_shutdown() {
     let user_id = format!("sdk-smoke-{run_id}");
     println!("Rust shutdown smoke run {run_id}, user ID {user_id}");
     let event = Event {
-        options: EventOptions {
-            user_id: Some(user_id),
-            ..EventOptions::default()
-        },
+        user_id: Some(user_id),
         event_properties: json!({"smoke_run_id": run_id, "sdk": "rust"})
             .as_object()
             .cloned(),
@@ -88,7 +76,10 @@ async fn sends_live_event_on_shutdown() {
     .await
     .expect("Shutdown should send the event before the ten-second flush timer");
     assert_eq!(results.len(), 1);
-    assert!(matches!(results[0].as_slice(), [Ok(200)]), "{results:?}");
+    assert!(
+        matches!(results[0].as_slice(), [Ok(result)] if result.code == 200),
+        "{results:?}"
+    );
     println!("Amplitude accepted the Rust shutdown event (HTTP 200)");
 }
 

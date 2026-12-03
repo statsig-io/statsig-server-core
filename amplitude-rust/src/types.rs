@@ -78,11 +78,26 @@ pub struct Config {
     pub ingestion_metadata: Option<IngestionMetadata>,
     /// HTTP request timeout in milliseconds. Defaults to 10,000.
     pub timeout_ms: Option<u64>,
+    /// Delay before retrying throttled events. Defaults to 30,000 milliseconds.
+    pub throttle_timeout_millis: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum GroupName {
+    Single(String),
+    Multiple(Vec<String>),
 }
 
 #[skip_serializing_none]
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct EventOptions {
+pub struct Event {
+    pub event_type: String,
+    pub event_properties: Option<JsonObject>,
+    pub user_properties: Option<JsonObject>,
+    pub groups: Option<BTreeMap<String, GroupName>>,
+    pub group_properties: Option<JsonObject>,
+    pub library: Option<String>,
     pub user_id: Option<String>,
     pub device_id: Option<String>,
     pub time: Option<i64>,
@@ -122,25 +137,6 @@ pub struct EventOptions {
     pub partner_id: Option<String>,
     pub version_name: Option<String>,
     pub user_agent: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum GroupName {
-    Single(String),
-    Multiple(Vec<String>),
-}
-
-#[skip_serializing_none]
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct Event {
-    pub event_type: String,
-    pub options: EventOptions,
-    pub event_properties: Option<JsonObject>,
-    pub user_properties: Option<JsonObject>,
-    pub groups: Option<BTreeMap<String, GroupName>>,
-    pub group_properties: Option<JsonObject>,
-    pub library: Option<String>,
 }
 
 impl Event {

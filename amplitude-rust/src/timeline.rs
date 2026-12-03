@@ -1,4 +1,4 @@
-use crate::{Amplitude, AmplitudeError, Event};
+use crate::{Amplitude, AmplitudeError, Config, Event, Logger};
 use std::{
     future::Future,
     pin::Pin,
@@ -6,7 +6,7 @@ use std::{
 };
 
 pub type PluginFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-pub type FlushResults = Vec<Result<u16, AmplitudeError>>;
+pub type FlushResults = Vec<Result<DeliveryResult, AmplitudeError>>;
 
 #[derive(Clone, Debug)]
 pub struct DeliveryResult {
@@ -17,7 +17,7 @@ pub struct DeliveryResult {
 
 impl DeliveryResult {
     pub(crate) fn status(self) -> Result<u16, AmplitudeError> {
-        if self.code == 200 || (self.code == 0 && self.message.is_empty()) {
+        if (200..400).contains(&self.code) || (self.code == 0 && self.message.is_empty()) {
             Ok(self.code)
         } else {
             Err(AmplitudeError::Plugin {
@@ -107,14 +107,24 @@ struct State {
 pub struct Timeline {
     opt_out: bool,
     state: Mutex<State>,
+    logger: Arc<Logger>,
 }
 
 impl Timeline {
     pub fn new(opt_out: bool) -> Self {
+        Self::with_logger(opt_out, Arc::new(Logger::new(&Config::default())))
+    }
+
+    pub(crate) fn with_logger(opt_out: bool, logger: Arc<Logger>) -> Self {
         Self {
             opt_out,
             state: Mutex::default(),
+            logger,
         }
+    }
+
+    pub fn logger(&self) -> &Logger {
+        &self.logger
     }
 
     pub fn add(&self, plugin: Plugin) -> Result<PluginId, AmplitudeError> {

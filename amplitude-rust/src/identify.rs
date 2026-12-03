@@ -1,4 +1,4 @@
-use crate::{AmplitudeError, Event, EventOptions, JsonObject, JsonValue};
+use crate::{AmplitudeError, Event, JsonObject, JsonValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 use std::collections::{BTreeMap, HashSet};
@@ -21,17 +21,17 @@ pub enum IdentifyOperation {
 }
 
 impl Event {
-    /// Builds the event submitted by an identify operation.
+    /// Builds the event submitted by an identify operation. The other fields
+    /// of `option_overrides` are kept, but `event_type` is always `$identify`
+    /// and `user_properties` always comes from `operations`.
     pub fn from_identify(
         operations: Identify,
-        options: EventOptions,
-        event_properties: Option<JsonObject>,
+        option_overrides: Event,
     ) -> Result<Self, AmplitudeError> {
         Ok(Self {
-            options,
-            event_properties,
+            event_type: "$identify".into(),
             user_properties: Some(user_properties(operations)?),
-            ..Self::new("$identify")
+            ..option_overrides
         })
     }
 }

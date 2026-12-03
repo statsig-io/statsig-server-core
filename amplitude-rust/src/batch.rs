@@ -1,20 +1,28 @@
-use crate::{AmplitudeError, Event, FlushResults};
+use crate::{AmplitudeError, DeliveryResult, Event, FlushResults, JsonValue};
 use std::{
     future::Future,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tokio::{
     runtime::Handle,
-    sync::{watch, Notify},
+    sync::{oneshot, watch, Notify},
     time::{sleep_until, Instant},
 };
 
-type Outcome = Result<u16, AmplitudeError>;
+pub(crate) struct Context {
+    pub(crate) event: Event,
+    pub(crate) payload: JsonValue,
+    pub(crate) attempts: u32,
+    pub(crate) completion: oneshot::Sender<DeliveryResult>,
+}
 
 pub(crate) struct Queue {
     interval: Duration,
-    capacity: usize,
+    capacity: AtomicUsize,
     state: Mutex<State>,
 }
 
@@ -29,7 +37,7 @@ impl Queue {
     pub(crate) fn new(interval: Duration, capacity: usize) -> Self {
         Self {
             interval,
-            capacity,
+            capacity: AtomicUsize::new(capacity),
             state: Mutex::default(),
         }
     }
@@ -37,10 +45,11 @@ impl Queue {
     pub(crate) fn enqueue<F>(
         self: &Arc<Self>,
         event: Event,
-        send: impl FnOnce(Vec<Event>) -> F + Send + 'static,
-    ) -> Result<Arc<Batch>, AmplitudeError>
+        payload: JsonValue,
+        send: impl FnOnce(Vec<Context>) -> F + Send + 'static,
+    ) -> Result<oneshot::Receiver<DeliveryResult>, AmplitudeError>
     where
-        F: Future<Output = Outcome> + Send + 'static,
+        F: Future<Output = FlushResults> + Send + 'static,
     {
         let runtime = Handle::try_current()
             .map_err(|_| AmplitudeError::InvalidInput("Event delivery requires a Tokio runtime"))?;
@@ -48,18 +57,26 @@ impl Queue {
         if state.closed {
             return Err(AmplitudeError::Closed);
         }
+        let (completion, result) = oneshot::channel();
+        let context = Context {
+            event,
+            payload,
+            attempts: 0,
+            completion,
+        };
         let now = Instant::now();
+        let capacity = self.capacity();
         if let Some(batch) = state.pending.take() {
             if now < batch.deadline {
                 let mut events = batch.events.lock().unwrap();
-                events.push(event);
-                if events.len() == self.capacity {
+                events.push(context);
+                if events.len() >= capacity {
                     batch.sealed.notify_one();
                 } else {
                     state.pending = Some(Arc::clone(&batch));
                 }
                 drop(events);
-                return Ok(batch);
+                return Ok(result);
             }
             batch.sealed.notify_one();
         }
@@ -67,11 +84,11 @@ impl Queue {
         let (outcome, receiver) = watch::channel(None);
         let batch = Arc::new(Batch {
             deadline: now + self.interval,
-            events: Mutex::new(vec![event]),
+            events: Mutex::new(vec![context]),
             sealed: Notify::new(),
             outcome: receiver,
         });
-        if self.capacity > 1 {
+        if capacity > 1 {
             state.pending = Some(Arc::clone(&batch));
         } else {
             batch.sealed.notify_one();
@@ -86,7 +103,19 @@ impl Queue {
             let events = upload.take_events().await;
             outcome.send_replace(Some(send(events).await));
         });
-        Ok(batch)
+        Ok(result)
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.capacity.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn halve_capacity(&self) {
+        let _ = self
+            .capacity
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |size| {
+                Some((size / 2).max(1))
+            });
     }
 
     pub(crate) async fn drain(&self, close: bool) -> FlushResults {
@@ -100,7 +129,7 @@ impl Queue {
         };
         let mut results = Vec::with_capacity(active.len());
         for batch in active {
-            results.push(batch.result().await);
+            results.extend(batch.results().await);
         }
         results
     }
@@ -108,22 +137,19 @@ impl Queue {
 
 pub(crate) struct Batch {
     deadline: Instant,
-    events: Mutex<Vec<Event>>,
+    events: Mutex<Vec<Context>>,
     sealed: Notify,
-    outcome: watch::Receiver<Option<Outcome>>,
+    outcome: watch::Receiver<Option<FlushResults>>,
 }
 
 impl Batch {
-    pub(crate) async fn result(&self) -> Outcome {
+    async fn results(&self) -> FlushResults {
         let mut receiver = self.outcome.clone();
-        let outcome = receiver
-            .wait_for(Option::is_some)
-            .await
-            .map_err(|_| AmplitudeError::WorkerStopped)?;
+        let outcome = match receiver.wait_for(Option::is_some).await {
+            Ok(outcome) => outcome.as_ref().unwrap().clone(),
+            Err(_) => vec![Err(AmplitudeError::WorkerStopped)],
+        };
         outcome
-            .as_ref()
-            .cloned()
-            .ok_or(AmplitudeError::WorkerStopped)?
     }
 }
 
@@ -133,7 +159,7 @@ struct ActiveBatch {
 }
 
 impl ActiveBatch {
-    async fn take_events(&self) -> Vec<Event> {
+    async fn take_events(&self) -> Vec<Context> {
         tokio::select! {
             _ = self.batch.sealed.notified() => {}
             _ = sleep_until(self.batch.deadline) => {}

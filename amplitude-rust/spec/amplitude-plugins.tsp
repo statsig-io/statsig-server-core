@@ -7,7 +7,6 @@ enum PluginType {
   before: 0,
   enrichment: 1,
   destination: 2,
-  observe: 3,
 }
 
 /** Event subtype used for group property updates. */
