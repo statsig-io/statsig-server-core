@@ -1,15 +1,13 @@
 name: SDK Docs
 
 # Verification runs automatically with read-only permissions. Applying fixes is
-# explicit: a maintainer adds the `sdk-docs:apply` label. pull_request_target is
-# used so the write-capable job definition always comes from the trusted base
-# branch; consequently, apply becomes available only after this workflow lands
-# on the target branch. Remove and re-add the label for a later manual retry.
+# explicit: a maintainer adds the `sdk-docs:apply` label. Apply runs only for
+# same-repository PRs, whose authors can already push to the branch, so its
+# write-capable token grants nothing new. Fork PRs never reach apply. Remove and
+# re-add the label for a later manual retry.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_target:
-    types: [labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
 
 permissions:
@@ -20,9 +18,9 @@ jobs:
     name: Verify private inline documentation
     if: >-
       github.event.repository.private &&
-      github.event_name != 'pull_request_target' &&
       (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event.action != 'labeled' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -50,7 +48,8 @@ jobs:
     name: Apply private inline documentation
     if: >-
       github.event.repository.private &&
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'pull_request' &&
+      github.event.action == 'labeled' &&
       github.event.label.name == 'sdk-docs:apply' &&
       github.event.pull_request.head.repo.full_name == github.repository
     permissions:
@@ -58,9 +57,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # pull_request_target supplies a write-capable token, so this job uses the
-      # trusted base-branch workflow and checks out the same-repository PR's exact
-      # head SHA. It never executes build scripts or other PR-controlled code.
+      # Check out the PR's exact head SHA, not the merge commit, so the generated
+      # commit applies cleanly to the PR branch.
       - name: Checkout exact PR head
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

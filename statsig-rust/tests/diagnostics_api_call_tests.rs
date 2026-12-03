@@ -255,3 +255,51 @@ async fn test_shutdown_sends_the_open_api_call_window() {
         );
     }
 }
+
+// Markers reach diagnostics through an async queue. On this current-thread
+// runtime, calls made right before shutdown are still queued when it starts.
+#[tokio::test]
+async fn test_shutdown_includes_calls_made_right_before_it() {
+    let (_mock_scrapi, logger, statsig) =
+        setup_with_window("secret-diag-api-call-shutdown-race", 10000.0, "600000").await;
+    // the first window opens on an early event logger tick, once rates are loaded
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let user = StatsigUser::with_user_id("a-user");
+    call_every_method(&statsig, &user);
+    statsig.shutdown().await.unwrap();
+
+    let markers = get_markers_for_context(&logger, "api_call");
+    let keys: HashSet<&str> = markers.iter().filter_map(|m| m["key"].as_str()).collect();
+    for key in API_CALL_KEYS {
+        assert!(
+            keys.contains(key),
+            "no api_call markers for {key}: {keys:?}"
+        );
+    }
+}
+
+// The api_call drain at shutdown counts against the caller's timeout. A second
+// shutdown has no running diagnostics observer, so the drain cannot finish.
+#[tokio::test]
+async fn test_shutdown_stays_within_its_timeout_when_diagnostics_cannot_drain() {
+    let (_mock_scrapi, _logger, statsig) =
+        setup_with_window("secret-diag-api-call-shutdown-timeout", 10000.0, "600000").await;
+    // the first window opens on an early event logger tick, once rates are loaded
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    statsig.shutdown().await.unwrap();
+
+    // calls recorded after the observer stopped leave markers the drain can't take in
+    call_every_method(&statsig, &StatsigUser::with_user_id("a-user"));
+
+    let start = std::time::Instant::now();
+    let _ = statsig
+        .shutdown_with_timeout(Duration::from_millis(10))
+        .await;
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "shutdown_with_timeout(10ms) took {elapsed:?}"
+    );
+}

@@ -25,15 +25,18 @@ jobs:
       - name: Resolve RC version from release event
         id: rc_ver
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
             if [ -z "$TAG" ]; then
               echo "❌ No tag provided via workflow_dispatch input."
               exit 1
             fi
           else
-            TAG="${{ github.event.release.tag_name }}"
+            TAG="$RELEASE_TAG"
           fi
           VER="${TAG#v}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"

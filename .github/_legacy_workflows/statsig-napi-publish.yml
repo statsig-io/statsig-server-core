@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 15
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Get Workflow Run Info
         uses: ./.github/actions/verify-workflow-run-successful
@@ -30,12 +30,14 @@ jobs:
           workflow_run_id: ${{ github.event.inputs.workflow_run_id }}
 
       - name: Checkout specific commit
+        env:
+          RELEASE_COMMIT_SHA: ${{ github.event.inputs.release_commit_sha }}
         run: |
           git fetch
-          git checkout ${{ github.event.inputs.release_commit_sha }}
+          git checkout "$RELEASE_COMMIT_SHA"
           git submodule update --init --recursive
           
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 7.32.4
 

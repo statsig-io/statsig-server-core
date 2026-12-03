@@ -1,6 +1,6 @@
 {
   "name": "@statsig/statsig-node-core",
-  "version": "0.24.4",
+  "version": "0.24.5-beta.2612030207",
   "main": "index.js",
   "scripts": {
     "test": "jest --colors"
@@ -23,9 +23,9 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^22.10.10",
     "@types/node-fetch": "2.6.12",
-    "compression": "^1.7.5",
-    "express": "^4.21.2",
-    "form-data": "4.0.4",
+    "compression": "^1.8.2",
+    "express": "^4.22.3",
+    "form-data": "4.0.6",
     "jest": "^29.7.0",
     "jest-extended": "^7.0.0",
     "on-headers": "1.1.0",
@@ -52,7 +52,15 @@
   },
   "pnpm": {
     "overrides": {
-      "minimatch": "10.2.1"
+      "minimatch": "10.2.6",
+      "handlebars": "^4.7.10",
+      "js-yaml@^3": "^3.15.2",
+      "js-yaml@^4": "^4.3.2",
+      "proxy-addr": "^2.0.8",
+      "toml": "^5.0.1",
+      "picomatch@^2": "^2.3.2",
+      "browserslist": "^4.28.7",
+      "lodash-es": "^4.18.1"
     }
   },
   "exports": {

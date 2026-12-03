@@ -8,7 +8,6 @@ on:
   
 env:
   PERF_SDK_KEY: ${{ secrets.PERF_SDK_KEY }}
-  CAPTURE: python $GITHUB_WORKSPACE/.github/benchmark_capture.py
 
 jobs:
   bench-cluster:

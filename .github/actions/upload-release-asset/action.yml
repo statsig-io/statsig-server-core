@@ -23,10 +23,14 @@ runs:
   steps:
     - name: Echo Inputs
       shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.release_tag }}
+        PATTERN: ${{ inputs.pattern }}
+        ASSET_NAME: ${{ inputs.asset_name }}
       run: |
-        echo "Release Tag: ${{ inputs.release_tag }}"
-        echo "Pattern: ${{ inputs.pattern }}"
-        echo "Asset Name: ${{ inputs.asset_name }}"
+        echo "Release Tag: $RELEASE_TAG"
+        echo "Pattern: $PATTERN"
+        echo "Asset Name: $ASSET_NAME"
 
     - name: Install NPM Dependencies
       shell: bash
@@ -38,9 +42,12 @@ runs:
         GH_APP_ID: '229901'
         GH_APP_INSTALLATION_ID: '36921303'
         GH_APP_PRIVATE_KEY: ${{ inputs.app_private_key }}
+        PATTERN: ${{ inputs.pattern }}
+        ASSET_NAME: ${{ inputs.asset_name }}
+        REPOSITORIES: ${{ inputs.repositories }}
       run: |
-        ./tore zip-files "${{ inputs.pattern }}" --output "${{ inputs.asset_name }}.zip"
-        for repo in ${{ inputs.repositories }}; do
+        ./tore zip-files "$PATTERN" --output "$ASSET_NAME.zip"
+        for repo in $REPOSITORIES; do
             echo "Attaching asset to repo: $repo"
-            ./tore gh-attach-asset "${{ inputs.asset_name }}.zip" --repo "$repo"
+            ./tore gh-attach-asset "$ASSET_NAME.zip" --repo "$repo"
         done

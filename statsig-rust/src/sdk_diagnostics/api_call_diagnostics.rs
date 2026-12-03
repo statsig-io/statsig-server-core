@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use chrono::Utc;
 use rand::Rng;
@@ -21,6 +21,7 @@ pub struct ApiCallDiagnostics {
     remaining_calls: AtomicU32,
     window_started_at_ms: AtomicU64,
     next_marker_id: AtomicU64,
+    has_unsent_calls: AtomicBool,
 }
 
 impl Default for ApiCallDiagnostics {
@@ -35,6 +36,7 @@ impl ApiCallDiagnostics {
             remaining_calls: AtomicU32::new(0),
             window_started_at_ms: AtomicU64::new(0),
             next_marker_id: AtomicU64::new(0),
+            has_unsent_calls: AtomicBool::new(false),
         }
     }
 
@@ -56,8 +58,21 @@ impl ApiCallDiagnostics {
                 Err(actual) => remaining = actual,
             }
         }
+        self.has_unsent_calls.store(true, Ordering::Relaxed);
         let id = self.next_marker_id.fetch_add(1, Ordering::Relaxed);
         Some(id.to_string())
+    }
+
+    /// Whether any call was recorded since the window's markers were last sent.
+    /// Shutdown skips waiting for diagnostics when there is nothing to send.
+    pub fn has_unsent_calls(&self) -> bool {
+        self.has_unsent_calls.load(Ordering::Relaxed)
+    }
+
+    /// Call right before taking the window's markers to send them. Clearing
+    /// first means a call recorded in between keeps the flag set.
+    pub fn mark_calls_sent(&self) {
+        self.has_unsent_calls.store(false, Ordering::Relaxed);
     }
 
     /// Starts a new window if the current one has run its course.
@@ -173,6 +188,22 @@ mod tests {
         )]));
         assert!(api_calls.try_rotate_window_at(&configs, start + 10));
         assert!(api_calls.try_record_call().is_some());
+    }
+
+    #[test]
+    fn test_tracks_whether_recorded_calls_are_unsent() {
+        let configs = global_configs("secret-api-call-unsent", Some(MAX_SAMPLING_RATE));
+        let api_calls = ApiCallDiagnostics::new();
+        assert!(!api_calls.has_unsent_calls());
+
+        assert!(api_calls.try_rotate_window_at(&configs, API_CALL_WINDOW_MS));
+        assert!(!api_calls.has_unsent_calls()); // an open window alone has nothing to send
+
+        api_calls.try_record_call().unwrap();
+        assert!(api_calls.has_unsent_calls());
+
+        api_calls.mark_calls_sent();
+        assert!(!api_calls.has_unsent_calls());
     }
 
     #[test]

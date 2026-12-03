@@ -48,16 +48,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout 0.20.2 release (correct version + source)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.release_branch }}
           submodules: recursive
           fetch-depth: 0
 
       - name: Overlay migrated publish flow from ${{ inputs.fix_ref }}
+        env:
+          FIX_REF: ${{ inputs.fix_ref }}
         run: |
           set -euo pipefail
-          git fetch origin "${{ inputs.fix_ref }}"
+          git fetch origin "$FIX_REF"
           git checkout FETCH_HEAD -- \
             statsig-java/build.gradle \
             cli/src/commands/publishers/java-publisher.ts
@@ -75,11 +77,14 @@ jobs:
           distribution: "adopt"
 
       - name: Publish javacore 0.20.2 to Central Portal (USER_MANAGED)
+        env:
+          WORKFLOW_RUN_ID: ${{ inputs.workflow_run_id }}
+          RELEASE_ID: ${{ inputs.release_id }}
         run: |
           ./tore publish \
             --package java \
-            --workflow-id ${{ inputs.workflow_run_id }} \
-            --release-id ${{ inputs.release_id }} \
+            --workflow-id "$WORKFLOW_RUN_ID" \
+            --release-id "$RELEASE_ID" \
             --repository statsig-server-core \
             --disregard-workflow-checks
 

@@ -28,21 +28,21 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 7.32.4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install Protoc
-        uses: arduino/setup-protoc@v3
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
         with:
             repo-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -55,9 +55,12 @@ jobs:
           GH_APP_ID: '229901'
           GH_APP_INSTALLATION_ID: '36921303'
           GH_APP_PRIVATE_KEY: ${{ secrets.KONG_APP_KEY_V2 }}
+          KIND: ${{ inputs.kind }}
+          SPECIFIC_VERSION: ${{ inputs.specific_version }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          ./tore bump-version --${{ inputs.kind }} ${{ inputs.specific_version }}
-          ./tore gh-create-release "${{ github.event.repository.name }}"
+          ./tore bump-version "--$KIND" ${SPECIFIC_VERSION:+"$SPECIFIC_VERSION"}
+          ./tore gh-create-release "$REPO_NAME"
           ./tore gh-push-php
           ./tore gh-create-release statsig-core-php
 

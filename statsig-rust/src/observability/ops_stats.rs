@@ -150,6 +150,7 @@ impl OpsStatsForInstance {
             context,
             key: None,
             should_enqueue: false,
+            api_call_markers_sent: None,
         }));
     }
 
@@ -159,7 +160,23 @@ impl OpsStatsForInstance {
             context,
             key,
             should_enqueue: true,
+            api_call_markers_sent: None,
         }));
+    }
+
+    /// Asks diagnostics to send the open api_call window once every marker
+    /// queued before this request has been added. The returned Notify fires
+    /// when that is done.
+    pub fn request_api_call_markers_send(&self) -> Arc<Notify> {
+        let sent = Arc::new(Notify::new());
+        self.log(OpsStatsEvent::Diagnostics(DiagnosticsEvent {
+            marker: None,
+            context: ContextType::ApiCall,
+            key: None,
+            should_enqueue: false,
+            api_call_markers_sent: Some(sent.clone()),
+        }));
+        sent
     }
 
     pub fn enqueue_console_capture_event(
