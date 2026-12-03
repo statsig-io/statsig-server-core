@@ -225,7 +225,7 @@ impl MockScrapi {
     }
 }
 
-fn get_non_diagnostics_logged_event_count(body: &Vec<u8>) -> u64 {
+fn get_non_diagnostics_logged_event_count(body: &[u8]) -> u64 {
     let uncompressed_body = decompress_body(body);
     let body_json: Value = serde_json::from_slice(&uncompressed_body).unwrap();
 
@@ -243,7 +243,7 @@ fn get_non_diagnostics_logged_event_count(body: &Vec<u8>) -> u64 {
 }
 
 #[cfg(not(feature = "with_zstd"))]
-fn decompress_body(body: &Vec<u8>) -> Vec<u8> {
+pub fn decompress_body(body: &[u8]) -> Vec<u8> {
     let mut decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(body));
     let mut unzipped = Vec::new();
     decoder.read_to_end(&mut unzipped).unwrap();
@@ -252,7 +252,7 @@ fn decompress_body(body: &Vec<u8>) -> Vec<u8> {
 }
 
 #[cfg(feature = "with_zstd")]
-fn decompress_body(body: &Vec<u8>) -> Vec<u8> {
+pub fn decompress_body(body: &[u8]) -> Vec<u8> {
     let mut decoder = zstd::Decoder::new(std::io::Cursor::new(body)).unwrap();
     let mut unzipped = Vec::new();
     decoder.read_to_end(&mut unzipped).unwrap();

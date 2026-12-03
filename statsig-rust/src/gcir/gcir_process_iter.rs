@@ -51,6 +51,7 @@ pub(crate) fn gcir_process_iter<T: GCIRHashable>(
         Evaluator::evaluate(context, name.as_str(), &spec_type)?;
 
         if options.remove_default_value_gates.unwrap_or(false)
+            && !context.result.skip_exposure
             && spec.entity == "feature_gate"
             && context.result.rule_id.as_deref() == Some("default")
             && !context.result.bool_value

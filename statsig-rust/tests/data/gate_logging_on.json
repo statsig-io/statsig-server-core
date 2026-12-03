@@ -1,0 +1,87 @@
+{
+  "has_updates": true,
+  "time": 100,
+  "response_format": "dcs-v2",
+  "company_id": "integration-test",
+  "dynamic_configs": {},
+  "layer_configs": {},
+  "condition_map": {
+    "2233980236": {
+      "type": "public",
+      "targetValue": null,
+      "operator": "any",
+      "field": null,
+      "additionalValues": null,
+      "idType": "userID"
+    }
+  },
+  "feature_gates": {
+    "gate": {
+      "type": "feature_gate",
+      "salt": "salt",
+      "enabled": true,
+      "defaultValue": false,
+      "rules": [
+        {
+          "name": "rollout",
+          "passPercentage": 0,
+          "conditions": [
+            "2233980236"
+          ],
+          "returnValue": true,
+          "id": "rollout",
+          "salt": "rollout",
+          "idType": "userID"
+        }
+      ],
+      "idType": "userID",
+      "entity": "feature_gate",
+      "version": 2
+    },
+    "gate2": {
+      "type": "feature_gate",
+      "salt": "salt",
+      "enabled": true,
+      "defaultValue": false,
+      "rules": [
+        {
+          "name": "rollout",
+          "passPercentage": 50,
+          "conditions": [
+            "2233980236"
+          ],
+          "returnValue": true,
+          "id": "rollout",
+          "salt": "rollout",
+          "idType": "userID"
+        }
+      ],
+      "idType": "userID",
+      "entity": "feature_gate",
+      "version": 2
+    },
+    "fully_launched": {
+      "type": "feature_gate",
+      "salt": "full_salt",
+      "enabled": true,
+      "defaultValue": false,
+      "rules": [
+        {
+          "name": "rollout",
+          "passPercentage": 100,
+          "conditions": [
+            "2233980236"
+          ],
+          "returnValue": true,
+          "id": "rollout",
+          "salt": "rollout",
+          "idType": "userID"
+        }
+      ],
+      "idType": "userID",
+      "entity": "feature_gate",
+      "version": 2
+    }
+  },
+  "experiment_to_layer": {}
+}

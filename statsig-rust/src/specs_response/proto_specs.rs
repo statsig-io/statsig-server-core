@@ -693,6 +693,7 @@ fn spec_from_pb(checksum: String, spec: pb::Spec) -> Result<Spec, StatsigErr> {
         is_active: spec.is_active,
         version: Some(spec.version),
         target_app_ids,
+        skip_exposure: spec.skip_exposure,
         forward_all_exposures: spec.forward_all_exposures,
         fields_used,
         default_value: return_value_from_pb(spec.default_value)?,

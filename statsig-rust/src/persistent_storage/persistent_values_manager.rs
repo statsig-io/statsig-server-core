@@ -359,6 +359,7 @@ impl PersistentValuesManager {
             rule_id_suffix: None,
             override_reason: None,
             sampling_rate: curr_result.sampling_rate,
+            skip_exposure: curr_result.skip_exposure,
             forward_all_exposures: curr_result.forward_all_exposures,
             override_config_name: curr_result.override_config_name,
             has_seen_analytical_gates: curr_result.has_seen_analytical_gates,

@@ -80,6 +80,8 @@ impl Evaluator {
 
         if !filter_active {
             if try_apply_override(ctx, spec_name, spec_type, opt_spec) {
+                ctx.result.skip_exposure =
+                    opt_spec.is_some_and(|spec| spec.skip_exposure == Some(true));
                 return Ok(Recognition::Recognized);
             }
 

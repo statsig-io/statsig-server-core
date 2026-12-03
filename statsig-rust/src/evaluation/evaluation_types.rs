@@ -123,6 +123,11 @@ impl<'a> From<&'a DynamicConfigEvaluation> for AnyEvaluation<'a> {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GateEvaluation {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::evaluation::evaluation_types::is_false"
+    )]
+    pub skip_exposure: bool,
     #[serde(flatten)]
     pub base: BaseEvaluation,
 
@@ -133,12 +138,15 @@ pub struct GateEvaluation {
 
 impl GCIRHashable for GateEvaluation {
     fn create_hash(&self, name: &InternedString) -> u64 {
-        let hash_array = vec![
+        let mut hash_array = vec![
             name.hash,
             self.value as u64,
             self.base.rule_id.hash,
             hash_secondary_exposures(&self.base.secondary_exposures),
         ];
+        if self.skip_exposure {
+            hash_array.push(1);
+        }
         hashing::hash_one(hash_array)
     }
 }

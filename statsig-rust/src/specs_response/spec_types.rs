@@ -37,6 +37,7 @@ pub struct Spec {
     pub version: Option<u32>,
     #[serde(rename = "targetAppIDs")]
     pub target_app_ids: Option<Vec<InternedString>>,
+    pub skip_exposure: Option<bool>,
     pub forward_all_exposures: Option<bool>,
     pub fields_used: Option<Vec<InternedString>>,
     pub use_new_layer_eval: Option<bool>,

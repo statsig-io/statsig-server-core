@@ -48,6 +48,7 @@ pub struct EvaluatorResult {
     pub override_reason: Option<&'static str>,
     pub version: Option<u32>,
     pub sampling_rate: Option<u64>,
+    pub skip_exposure: bool,
     pub forward_all_exposures: Option<bool>,
     pub override_config_name: Option<InternedString>,
     pub has_seen_analytical_gates: Option<bool>,
@@ -75,6 +76,7 @@ pub fn result_to_gate_raw<'a>(
 
 pub fn result_to_gate_eval(gate_name: &str, result: &mut EvaluatorResult) -> GateEvaluation {
     GateEvaluation {
+        skip_exposure: result.skip_exposure,
         base: result_to_base_eval(gate_name, result),
         id_type: result.id_type.take(),
         value: result.bool_value,
@@ -87,6 +89,7 @@ pub fn result_to_gate_eval_v2(
     hashing: &HashUtil,
 ) -> GateEvaluationV2 {
     GateEvaluationV2 {
+        skip_exposure: result.skip_exposure,
         base: result_to_base_eval_v2(gate_name, result, hashing),
         id_type: result.id_type.take(),
         value: result.bool_value,
@@ -103,6 +106,7 @@ pub fn result_to_gate_eval_init_v2(
         _ => None,
     };
     GateEvaluationInitV2 {
+        skip_exposure: result.skip_exposure,
         base: result_to_base_eval_init_v2(result, expo_id_to_exposure_map, expo_key_to_expo_id_map),
         id_type: result.id_type.take(),
         value,
