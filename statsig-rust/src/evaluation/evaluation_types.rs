@@ -133,18 +133,29 @@ pub struct GateEvaluation {
     pub value: bool,
 }
 
+pub(super) fn hash_gate_evaluation(
+    name: u64,
+    value: u64,
+    rule_id: u64,
+    secondary_exposures: u64,
+    skip_exposure: bool,
+) -> u64 {
+    if skip_exposure {
+        hashing::hash_one([name, value, rule_id, secondary_exposures, 1])
+    } else {
+        hashing::hash_one([name, value, rule_id, secondary_exposures])
+    }
+}
+
 impl GCIRHashable for GateEvaluation {
     fn create_hash(&self, name: &InternedString) -> u64 {
-        let mut hash_array = vec![
+        hash_gate_evaluation(
             name.hash,
             self.value as u64,
             self.base.rule_id.hash,
             hash_secondary_exposures(&self.base.secondary_exposures),
-        ];
-        if self.skip_exposure {
-            hash_array.push(1);
-        }
-        hashing::hash_one(hash_array)
+            self.skip_exposure,
+        )
     }
 }
 
@@ -332,4 +343,21 @@ fn hash_secondary_exposures(exposures: &Vec<SecondaryExposure>) -> u64 {
         secondary_exposure_hashes.push(exposure.create_hash(&exposure.gate));
     }
     hashing::hash_one(secondary_exposure_hashes)
+}
+
+#[cfg(test)]
+mod gate_hash_tests {
+    use super::*;
+
+    #[test]
+    fn test_gate_hash_preserves_existing_inputs() {
+        assert_eq!(
+            hash_gate_evaluation(7, 0, 13, 21, false),
+            hashing::hash_one(vec![7u64, 0, 13, 21])
+        );
+        assert_eq!(
+            hash_gate_evaluation(7, 0, 13, 21, true),
+            hashing::hash_one(vec![7u64, 0, 13, 21, 1])
+        );
+    }
 }

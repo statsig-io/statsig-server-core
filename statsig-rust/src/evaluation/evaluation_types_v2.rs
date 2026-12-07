@@ -3,7 +3,8 @@ use crate::gcir::gcir_formatter::GCIRHashable;
 use crate::hashing::opt_bool_to_hashable;
 use crate::interned_string::InternedString;
 use crate::{
-    evaluation::evaluation_types::is_false, specs_response::explicit_params::ExplicitParameters,
+    evaluation::evaluation_types::{hash_gate_evaluation, is_false},
+    specs_response::explicit_params::ExplicitParameters,
 };
 use crate::{hashing, SecondaryExposure};
 use serde::{Deserialize, Serialize};
@@ -29,16 +30,13 @@ pub struct GateEvaluationV2 {
 
 impl GCIRHashable for GateEvaluationV2 {
     fn create_hash(&self, name: &InternedString) -> u64 {
-        let mut hash_array = vec![
+        hash_gate_evaluation(
             name.hash,
             self.value as u64,
             self.base.rule_id.hash,
             hash_secondary_exposures(&self.base.secondary_exposures),
-        ];
-        if self.skip_exposure {
-            hash_array.push(1);
-        }
-        hashing::hash_one(hash_array)
+            self.skip_exposure,
+        )
     }
 }
 

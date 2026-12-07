@@ -1,5 +1,5 @@
 use crate::{
-    evaluation::evaluation_types::is_false,
+    evaluation::evaluation_types::{hash_gate_evaluation, is_false},
     gcir::gcir_formatter::GCIRHashable,
     hashing::{self, opt_bool_to_hashable},
     interned_string::InternedString,
@@ -33,7 +33,7 @@ pub struct GateEvaluationInitV2 {
 
 impl GCIRHashable for GateEvaluationInitV2 {
     fn create_hash(&self, name: &InternedString) -> u64 {
-        let mut hash_array = vec![
+        hash_gate_evaluation(
             name.hash,
             match self.value {
                 Some(true) => 1,
@@ -44,11 +44,8 @@ impl GCIRHashable for GateEvaluationInitV2 {
                 None => 0,
             },
             hash_secondary_exposures(&self.base.secondary_exposures),
-        ];
-        if self.skip_exposure {
-            hash_array.push(1);
-        }
-        hashing::hash_one(hash_array)
+            self.skip_exposure,
+        )
     }
 }
 
