@@ -1,10 +1,10 @@
 mod utils;
 use prost::Message;
-use serde_json::json;
+use serde_json::{json, Value};
 use statsig_rust::specs_response::statsig_config_specs as pb;
 use statsig_rust::{output_logger, Statsig, StatsigOptions, StatsigUser};
 use std::{collections::HashMap, io::Write, sync::Arc};
-use utils::mock_scrapi::{Endpoint, EndpointStub, Method, MockScrapi, StubData};
+use utils::mock_scrapi::{decompress_body, Endpoint, EndpointStub, Method, MockScrapi, StubData};
 
 use crate::utils::{
     helpers::load_contents, mock_data_store::MockDataStore, mock_log_provider::MockLogProvider,
@@ -42,6 +42,34 @@ async fn test_proto_specs_initialize() {
     let user = StatsigUser::with_user_id("a_user");
     let gate = statsig.check_gate(&user, "test_public");
     assert!(gate);
+}
+
+#[tokio::test]
+async fn test_proto_gate_policy_suppresses_only_marked_exposures() {
+    // Encoded from gate_logging_off.json with the config publisher's mapJsonSpecsToProtobuf.
+    let (server, sdk) = setup_with_proto(
+        "secret-proto-gate-logging",
+        None,
+        include_bytes!("data/gate_logging_off.pb.br"),
+    )
+    .await;
+    sdk.initialize().await.unwrap();
+    let user = StatsigUser::with_user_id("a_user");
+    assert!(sdk.check_gate(&user, "fully_launched"));
+    assert!(!sdk.check_gate(&user, "gate"));
+    sdk.flush_events().await;
+
+    let mut sent = Vec::new();
+    for request in server.get_requests_for_endpoint(Endpoint::LogEvent) {
+        let body: Value = serde_json::from_slice(&decompress_body(&request.body)).unwrap();
+        for event in body["events"].as_array().unwrap() {
+            if event["eventName"] == "statsig::gate_exposure" {
+                sent.push(event["metadata"]["gate"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    assert_eq!(sent, ["gate"]);
+    sdk.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -347,9 +375,17 @@ fn make_experiment_group_proto(target_group: &str, time: u64) -> Vec<u8> {
 }
 
 async fn setup(key: &str, options_override: Option<StatsigOptions>) -> (MockScrapi, Statsig) {
+    setup_with_proto(key, options_override, EVAL_PROJ_PROTO_BYTES).await
+}
+
+async fn setup_with_proto(
+    key: &str,
+    options_override: Option<StatsigOptions>,
+    proto: &[u8],
+) -> (MockScrapi, Statsig) {
     let mock_scrapi = MockScrapi::new().await;
 
-    restub_dcs_with_proto(&mock_scrapi, EVAL_PROJ_PROTO_BYTES).await;
+    restub_dcs_with_proto(&mock_scrapi, proto).await;
 
     mock_scrapi
         .stub(EndpointStub {

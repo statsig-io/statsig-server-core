@@ -165,6 +165,49 @@ async fn test_gate_exposures_stop_at_full_rollout_and_resume_after_rollback() {
     sdk.shutdown().await.unwrap();
 }
 
+#[cfg(feature = "ffi-support")]
+#[tokio::test]
+async fn test_raw_gate_suppresses_automatic_exposure_and_allows_manual_exposure() {
+    let specs = Arc::new(MockSpecsAdapter::with_data(
+        "tests/data/gate_logging_off.json",
+    ));
+    let logger = Arc::new(MockEventLoggingAdapter::new());
+    let sdk = create_statsig(&specs, &logger);
+    sdk.initialize().await.unwrap();
+    let user = StatsigUser::with_user_id("a_user");
+
+    let gate_events = || {
+        let payloads = logger.logged_payloads.lock().unwrap();
+        payloads
+            .iter()
+            .flat_map(|p| p.events.as_array().unwrap())
+            .filter(|event| event["eventName"] == "statsig::gate_exposure")
+            .map(|event| {
+                (
+                    event["metadata"]["gate"].clone(),
+                    event["metadata"]["isManualExposure"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let check = |name| {
+        sdk.use_raw_feature_gate_with_options(&user, name, Default::default(), |gate| gate.value)
+    };
+    assert!(check("fully_launched"));
+    assert!(!check("gate"));
+    sdk.flush_events().await;
+    let control = (json!("gate"), Value::Null);
+    assert_eq!(gate_events(), [control.clone()]);
+
+    sdk.manually_log_gate_exposure(&user, "fully_launched");
+    sdk.flush_events().await;
+    assert_eq!(
+        gate_events(),
+        [control, (json!("fully_launched"), json!("true"))]
+    );
+    sdk.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn test_gate_with_skip_exposure_still_evaluates() {
     let mut specs: Value = serde_json::from_str(include_str!("data/eval_proj_dcs.json")).unwrap();
