@@ -197,7 +197,7 @@ async fn test_raw_gate_suppresses_automatic_exposure_and_allows_manual_exposure(
     assert!(!check("gate"));
     sdk.flush_events().await;
     let control = (json!("gate"), Value::Null);
-    assert_eq!(gate_events(), [control.clone()]);
+    assert_eq!(gate_events().as_slice(), std::slice::from_ref(&control));
 
     sdk.manually_log_gate_exposure(&user, "fully_launched");
     sdk.flush_events().await;
