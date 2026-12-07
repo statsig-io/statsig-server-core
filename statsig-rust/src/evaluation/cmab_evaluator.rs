@@ -185,7 +185,7 @@ fn get_passes_targeting<'a>(ctx: &mut EvaluatorContext<'a>, cmab: &'a CMABConfig
         Err(_) => false,
     };
 
-    if !&targeting_gate_name.starts_with("segment:") {
+    if !ctx.result.skip_exposure && !targeting_gate_name.starts_with("segment:") {
         let expo = SecondaryExposure {
             gate: targeting_gate_name.clone(),
             gate_value: InternedString::from_bool(result),

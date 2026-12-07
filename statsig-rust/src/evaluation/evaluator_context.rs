@@ -19,7 +19,7 @@ const MAX_RECURSIVE_DEPTH: u16 = 300;
 // return an error before exhausting the thread stack.
 const MAX_ISOLATED_RECURSIVE_DEPTH: u16 = 64;
 
-// (gate_name, (bool_value, rule_id, secondary_exposures, id_list_source))
+// (gate_name, (bool_value, rule_id, secondary_exposures, id_list_source, skip_exposure))
 type NestedGateMemo = HashMap<
     InternedString,
     (
@@ -27,6 +27,7 @@ type NestedGateMemo = HashMap<
         Option<InternedString>,
         Vec<SecondaryExposure>,
         Option<&'static str>,
+        bool,
     ),
 >;
 

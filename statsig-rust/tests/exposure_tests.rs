@@ -383,6 +383,28 @@ async fn test_check_gate_exposure_with_secondary_exposures() {
 }
 
 #[tokio::test]
+async fn test_parent_exposure_omits_only_the_suppressed_dependency() {
+    let mut specs: Value = serde_json::from_str(include_str!("data/eval_proj_dcs.json")).unwrap();
+    specs["feature_gates"]["test_email"]["skipExposure"] = json!(true);
+    let specs = Arc::new(MockSpecsAdapter::with_json_data(specs.to_string()));
+    let logger = Arc::new(MockEventLoggingAdapter::new());
+    let sdk = create_statsig(&specs, &logger);
+    sdk.initialize().await.unwrap();
+    sdk.check_gate(
+        &StatsigUser::with_user_id("a_user_id"),
+        "test_nested_gate_condition",
+    );
+    sdk.flush_events().await;
+
+    let event = logger.force_get_first_event();
+    assert_eq!(event["metadata"]["gate"], "test_nested_gate_condition");
+    let secondary = enforce_array(&event["secondaryExposures"]);
+    assert_eq!(secondary.len(), 1);
+    assert_eq!(secondary[0]["gate"], "test_environment_tier");
+    sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn test_get_feature_gate_exposure_with_secondary_exposures() {
     let logging_adapter = Arc::new(MockEventLoggingAdapter::new());
     let specs_adapter = create_bootrapped_specs_adapter();

@@ -711,12 +711,13 @@ fn evaluate_nested_gate<'a>(
         .map(|name| &name.value)
         .unwrap_or(InternedString::empty_ref());
 
-    let nested_is_analytical = match ctx.nested_gate_memo.get(gate_name) {
+    let (nested_is_analytical, skip_exposure) = match ctx.nested_gate_memo.get(gate_name) {
         Some((
             previous_bool,
             previous_rule_id,
             previous_secondary_exposures,
             previous_id_list_source,
+            skip_exposure,
         )) => {
             ctx.result.bool_value = *previous_bool;
             ctx.result.rule_id = previous_rule_id.clone();
@@ -726,7 +727,7 @@ fn evaluate_nested_gate<'a>(
             ctx.result.id_list_source = previous_id_list_source.or(ctx.result.id_list_source);
             // Only nested gates without analytical or override metadata are
             // memoized, so a cache hit cannot change the parent's metadata.
-            false
+            (false, *skip_exposure)
         }
         None => {
             let (_, child_result) = ctx.evaluate_with_isolated_result(|child| {
@@ -752,7 +753,6 @@ fn evaluate_nested_gate<'a>(
             let is_analytical = child_result.has_seen_analytical_gates == Some(true)
                 || (!gate_name.starts_with("segment:") && child_result.sampling_rate.is_none());
 
-            // Keep main's bool/rule/exposures/ID-list-source memo tuple.
             // Re-evaluate gates whose result carries
             // analytical or release-pipeline override metadata so cache hits
             // never drop fields that must be propagated to the parent.
@@ -767,6 +767,7 @@ fn evaluate_nested_gate<'a>(
                         child_result.rule_id.clone(),
                         child_result.secondary_exposures.clone(),
                         child_result.id_list_source,
+                        child_result.skip_exposure,
                     ),
                 );
             }
@@ -779,7 +780,7 @@ fn evaluate_nested_gate<'a>(
             ctx.result
                 .secondary_exposures
                 .extend(child_result.secondary_exposures);
-            is_analytical
+            (is_analytical, child_result.skip_exposure)
         }
     };
 
@@ -792,7 +793,7 @@ fn evaluate_nested_gate<'a>(
         ctx.result.has_seen_analytical_gates = Some(true);
     }
 
-    if !&gate_name.starts_with("segment:") && !is_empty_rule_id {
+    if !skip_exposure && !gate_name.starts_with("segment:") && !is_empty_rule_id {
         let res = &ctx.result;
         let expo = SecondaryExposure {
             gate: gate_name.clone(),
