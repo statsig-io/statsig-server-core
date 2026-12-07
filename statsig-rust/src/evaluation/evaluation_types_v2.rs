@@ -17,10 +17,7 @@ pub struct BaseEvaluationV2 {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GateEvaluationV2 {
-    #[serde(
-        default,
-        skip_serializing_if = "crate::evaluation::evaluation_types::is_false"
-    )]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub skip_exposure: bool,
     #[serde(flatten)]
     pub base: BaseEvaluationV2,

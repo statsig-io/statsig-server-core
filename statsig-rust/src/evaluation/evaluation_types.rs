@@ -123,10 +123,7 @@ impl<'a> From<&'a DynamicConfigEvaluation> for AnyEvaluation<'a> {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GateEvaluation {
-    #[serde(
-        default,
-        skip_serializing_if = "crate::evaluation::evaluation_types::is_false"
-    )]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub skip_exposure: bool,
     #[serde(flatten)]
     pub base: BaseEvaluation,

@@ -1,4 +1,5 @@
 use crate::{
+    evaluation::evaluation_types::is_false,
     gcir::gcir_formatter::GCIRHashable,
     hashing::{self, opt_bool_to_hashable},
     interned_string::InternedString,
@@ -19,10 +20,7 @@ pub struct BaseEvaluationInitV2 {
 #[skip_serializing_none]
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GateEvaluationInitV2 {
-    #[serde(
-        default,
-        skip_serializing_if = "crate::evaluation::evaluation_types::is_false"
-    )]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub skip_exposure: bool,
     #[serde(flatten)]
     pub base: BaseEvaluationInitV2,
