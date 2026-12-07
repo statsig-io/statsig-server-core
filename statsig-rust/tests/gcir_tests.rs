@@ -57,6 +57,43 @@ async fn setup(hash_algorithm: HashAlgorithm) -> Value {
 }
 
 #[tokio::test]
+async fn test_v1_client_refreshes_when_only_gate_exposure_policy_changes() {
+    let mut options = ClientInitResponseOptions {
+        previous_response_hash: Some(String::new()),
+        hash_algorithm: Some(HashAlgorithm::None),
+        ..Default::default()
+    };
+
+    // The two snapshots differ only in skipExposure on the fully_launched gate.
+    for (snapshot, skip_exposure) in [
+        ("tests/data/gate_logging_on.json", false),
+        ("tests/data/gate_logging_off.json", true),
+    ] {
+        let sdk = Statsig::new(
+            "secret-checksum-test",
+            Some(Arc::new(StatsigOptions {
+                specs_adapter: Some(Arc::new(MockSpecsAdapter::with_data(snapshot))),
+                event_logging_adapter: Some(Arc::new(MockEventLoggingAdapter::new())),
+                ..StatsigOptions::new()
+            })),
+        );
+        sdk.initialize().await.unwrap();
+
+        let response = sdk.get_client_init_response_with_options(&USER, &options);
+        assert!(response.has_updates);
+        let gate = &response.feature_gates["fully_launched"];
+        assert!(gate.value);
+        assert_eq!(gate.skip_exposure, skip_exposure);
+
+        options.previous_response_hash =
+            Some(response.full_checksum.expect("expected v1 checksum"));
+        let unchanged = sdk.get_client_init_response_with_options(&USER, &options);
+        assert!(!unchanged.has_updates);
+        sdk.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn test_feature_gate_filter() {
     let response_options = ClientInitResponseOptions {
         feature_gate_filter: Some(["test_public".to_string()].into_iter().collect()),

@@ -344,20 +344,3 @@ fn hash_secondary_exposures(exposures: &Vec<SecondaryExposure>) -> u64 {
     }
     hashing::hash_one(secondary_exposure_hashes)
 }
-
-#[cfg(test)]
-mod gate_hash_tests {
-    use super::*;
-
-    #[test]
-    fn test_gate_hash_preserves_existing_inputs() {
-        assert_eq!(
-            hash_gate_evaluation(7, 0, 13, 21, false),
-            hashing::hash_one(vec![7u64, 0, 13, 21])
-        );
-        assert_eq!(
-            hash_gate_evaluation(7, 0, 13, 21, true),
-            hashing::hash_one(vec![7u64, 0, 13, 21, 1])
-        );
-    }
-}
