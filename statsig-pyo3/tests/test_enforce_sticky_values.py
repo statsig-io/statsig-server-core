@@ -205,3 +205,109 @@ def test_layer_enforce_targeting_drops_sticky_when_no_longer_targeted(statsig_se
         ),
     )
     assert layer.get_string("value", "ERR") != "sticky_value"
+
+
+# STADXP-1118: an experiment with no secondary exposures is saved with
+# `undelegated_secondary_exposures: None`; passing that dict back must be
+# honored rather than rejected (which deleted the stored value).
+PLAIN_EXP = {
+    "type": "dynamic_config",
+    "salt": "plain-exp-salt",
+    "enabled": True,
+    "defaultValue": {"value": "default_value"},
+    "rules": [
+        {
+            "name": "experiment_group_rule",
+            "groupName": "Test",
+            "passPercentage": 100,
+            "conditions": ["1000000003"],
+            "returnValue": {"value": "live_value"},
+            "id": "plain_group_rule",
+            "salt": "plain_group_rule",
+            "idType": "userID",
+            "isExperimentGroup": True,
+        }
+    ],
+    "idType": "userID",
+    "entity": "experiment",
+    "version": 1,
+    "isActive": True,
+    "hasSharedParams": False,
+}
+
+
+class RecordingPersistentStorage(PersistentStorage):
+    def __init__(self):
+        super().__init__()
+        self.saved = []
+        self.deleted = []
+
+    def save(self, key, config_name, data):
+        self.saved.append((key, config_name, data))
+
+    def delete(self, key, config_name):
+        self.deleted.append((key, config_name))
+
+
+@pytest.fixture
+def plain_exp_setup(httpserver: HTTPServer):
+    dcs = load_fixture()
+    dcs["dynamic_configs"]["plain_exp"] = PLAIN_EXP
+    httpserver.expect_request(
+        "/v2/download_config_specs/secret-key.json"
+    ).respond_with_json(dcs)
+    httpserver.expect_request("/v1/log_event").respond_with_json({"success": True})
+
+    storage = RecordingPersistentStorage()
+    options = StatsigOptions(
+        specs_url=httpserver.url_for("/v2/download_config_specs"),
+        log_event_url=httpserver.url_for("/v1/log_event"),
+        output_log_level="error",
+        persistent_storage=storage,
+    )
+    statsig = Statsig("secret-key", options)
+    statsig.initialize().wait()
+
+    yield statsig, storage
+
+    statsig.shutdown().wait()
+
+
+def test_saved_sticky_value_without_secondary_exposures_round_trips(plain_exp_setup):
+    statsig, storage = plain_exp_setup
+    user = make_user("plain-user", True)
+
+    statsig.get_experiment(
+        user, "plain_exp", ExperimentEvaluationOptions(user_persisted_values={})
+    )
+    assert len(storage.saved) == 1
+    _, config_name, saved = storage.saved[0]
+    assert config_name == "plain_exp"
+    assert saved["undelegated_secondary_exposures"] is None
+
+    experiment = statsig.get_experiment(
+        user,
+        "plain_exp",
+        ExperimentEvaluationOptions(user_persisted_values={config_name: saved}),
+    )
+    assert experiment.details.reason == "Persisted"
+    assert experiment.get_string("value", "ERR") == "live_value"
+    assert storage.deleted == []
+
+
+@pytest.mark.parametrize("undelegated", [None, []])
+def test_stored_sticky_value_is_honored_with_none_or_empty_undelegated(
+    plain_exp_setup, undelegated
+):
+    statsig, storage = plain_exp_setup
+    persisted = sticky_values("plain_exp")
+    persisted["plain_exp"]["undelegated_secondary_exposures"] = undelegated
+
+    experiment = statsig.get_experiment(
+        make_user("plain-user", True),
+        "plain_exp",
+        ExperimentEvaluationOptions(user_persisted_values=persisted),
+    )
+    assert experiment.details.reason == "Persisted"
+    assert experiment.get_string("value", "ERR") == "sticky_value"
+    assert storage.deleted == []
