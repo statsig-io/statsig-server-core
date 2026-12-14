@@ -844,6 +844,7 @@ impl Statsig {
     ) {
         self.ensure_background_tasks_running();
 
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
 
         self.event_logger.enqueue(EnqueuePassthroughOp {
@@ -854,6 +855,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn log_event_with_number(
@@ -863,6 +865,7 @@ impl Statsig {
         value: Option<f64>,
         metadata: Option<HashMap<String, String>>,
     ) {
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
         self.event_logger.enqueue(EnqueuePassthroughOp {
             event: StatsigEventInternal::new_custom_event(
@@ -872,6 +875,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn log_event_with_typed_metadata(
@@ -881,6 +885,7 @@ impl Statsig {
         value: Option<String>,
         metadata: Option<HashMap<String, Value>>,
     ) {
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
 
         self.event_logger.enqueue(EnqueuePassthroughOp {
@@ -891,6 +896,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn log_event_with_number_and_typed_metadata(
@@ -900,6 +906,7 @@ impl Statsig {
         value: Option<f64>,
         metadata: Option<HashMap<String, Value>>,
     ) {
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
 
         self.event_logger.enqueue(EnqueuePassthroughOp {
@@ -910,6 +917,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn forward_log_line_event(

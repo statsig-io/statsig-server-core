@@ -30,6 +30,8 @@ pub enum KeyType {
     GetClientInitializeResponse,
     #[serde(rename = "get_parameter_store")]
     GetParameterStore,
+    #[serde(rename = "log_event")]
+    LogEvent,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

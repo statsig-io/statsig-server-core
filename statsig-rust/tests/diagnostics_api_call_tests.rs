@@ -582,3 +582,69 @@ async fn test_parameter_fallback_reports_the_backing_configs_reason() {
         "{end}"
     );
 }
+
+// ------------------------------------------------------------------------------- [ Log Event ]
+
+fn call_every_log_event_method(statsig: &Statsig, user: &StatsigUser) {
+    let typed = HashMap::from([("k".to_string(), json!(1))]);
+    statsig.log_event(user, "event_string_value", Some("v".into()), None);
+    statsig.log_event_with_number(user, "event_number_value", Some(1.5), None);
+    statsig.log_event_with_typed_metadata(user, "event_typed_metadata", None, Some(typed.clone()));
+    statsig.log_event_with_number_and_typed_metadata(
+        user,
+        "event_number_typed_metadata",
+        Some(2.0),
+        Some(typed),
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn test_log_event_calls_are_logged_with_the_event_name() {
+    let (_mock_scrapi, logger, statsig) = setup("secret-diag-api-call-log-event", 10000.0).await;
+
+    let markers = collect_api_call_markers_with(
+        &statsig,
+        &logger,
+        Duration::from_secs(5),
+        call_every_log_event_method,
+        &["log_event"],
+    )
+    .await;
+    statsig.shutdown().await.unwrap();
+
+    let keys: HashSet<&str> = markers.iter().filter_map(|m| m["key"].as_str()).collect();
+    assert_eq!(keys, HashSet::from(["log_event"]));
+
+    let names: HashSet<&str> = markers
+        .iter()
+        .filter_map(|m| m["configName"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        HashSet::from([
+            "event_string_value",
+            "event_number_value",
+            "event_typed_metadata",
+            "event_number_typed_metadata",
+        ])
+    );
+    for marker in markers.iter().filter(|m| m["action"] == "end") {
+        assert_eq!(marker["success"], true, "{marker}");
+        assert!(marker["evaluationDetails"].is_null(), "{marker}");
+    }
+}
+
+// log_event_with_number and the typed-metadata variants start their marker
+// before internalize_user recovers the background tasks
+#[cfg(unix)]
+#[test]
+#[serial]
+fn test_numeric_log_events_in_a_forked_child_log_only_complete_pairs() {
+    assert!(forked_child_logs_only_complete_pairs(
+        "secret-diag-api-call-log-event-after-fork",
+        "eval_proj_dcs.json",
+        "log_event",
+        |statsig, user| statsig.log_event_with_number(user, "event_number_value", Some(1.5), None),
+    ));
+}
