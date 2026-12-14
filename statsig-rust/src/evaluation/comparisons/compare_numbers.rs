@@ -20,7 +20,7 @@ pub(crate) fn compare_numbers(
 #[cfg(test)]
 mod tests {
     use crate::evaluation::comparisons::compare_numbers;
-    use crate::{dyn_value, test_only_make_eval_value};
+    use crate::{dyn_value, test_only_make_eval_value, DynamicValue};
 
     #[test]
     fn test_number_greater_than() {
@@ -70,5 +70,25 @@ mod tests {
         assert!(compare_numbers(&dyn_one, &eval_two, "lte"));
         assert!(compare_numbers(&dyn_two, &eval_two, "lte"));
         assert!(!compare_numbers(&dyn_two, &eval_one, "lte"));
+    }
+
+    // current_time conditions (e.g. V2 Switch phases) use numeric operators
+    #[test]
+    fn test_timestamp_evaluation_value() {
+        let start: i64 = 1796079600000;
+        let eval_start = test_only_make_eval_value!(start);
+
+        let before = DynamicValue::for_timestamp_evaluation(start - 1);
+        let at = DynamicValue::for_timestamp_evaluation(start);
+        let after = DynamicValue::for_timestamp_evaluation(start + 1);
+
+        assert!(!compare_numbers(&before, &eval_start, "gte"));
+        assert!(compare_numbers(&at, &eval_start, "gte"));
+        assert!(compare_numbers(&after, &eval_start, "gte"));
+
+        assert!(compare_numbers(&before, &eval_start, "lt"));
+        assert!(!compare_numbers(&at, &eval_start, "lt"));
+        assert!(compare_numbers(&after, &eval_start, "gt"));
+        assert!(compare_numbers(&at, &eval_start, "lte"));
     }
 }

@@ -46,8 +46,11 @@ impl DynamicValue {
 
     #[must_use]
     pub fn for_timestamp_evaluation(timestamp: i64) -> DynamicValue {
+        // current_time is compared with both the time operators (int_value) and
+        // the numeric ones, which read float_value (e.g. V2 Switch phases).
         DynamicValue {
             int_value: Some(timestamp),
+            float_value: Some(timestamp as f64),
             ..DynamicValue::default()
         }
     }
