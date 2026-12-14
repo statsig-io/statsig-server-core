@@ -723,3 +723,62 @@ fn test_manual_exposures_in_a_forked_child_log_only_complete_pairs() {
         |statsig, user| statsig.manually_log_gate_exposure(user, "test_public"),
     ));
 }
+
+// ------------------------------------------------------------------------------- [ CMAB ]
+
+const CMAB_NAME: &str = "cmab_never_explore";
+
+fn call_every_cmab_method(statsig: &Statsig, user: &StatsigUser) {
+    let ranked = statsig.get_cmab_ranked_groups(user, CMAB_NAME);
+    let group_id = ranked
+        .first()
+        .map(|g| g.rule_id.as_str().to_string())
+        .unwrap_or_default();
+    statsig.log_cmab_exposure_for_group(user, CMAB_NAME, group_id);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_cmab_calls_are_logged_under_their_own_keys() {
+    let (_mock_scrapi, logger, statsig) = setup_with_dcs(
+        "secret-diag-api-call-cmab",
+        10000.0,
+        "50",
+        "dcs_cmab_exposure_rule_id.json",
+    )
+    .await;
+
+    let markers = collect_api_call_markers_with(
+        &statsig,
+        &logger,
+        Duration::from_secs(5),
+        call_every_cmab_method,
+        &["get_cmab_ranked_groups", "log_cmab_exposure"],
+    )
+    .await;
+    statsig.shutdown().await.unwrap();
+
+    // the experiment evaluation behind each call isn't counted as get_experiment
+    let keys: HashSet<&str> = markers.iter().filter_map(|m| m["key"].as_str()).collect();
+    assert_eq!(
+        keys,
+        HashSet::from(["get_cmab_ranked_groups", "log_cmab_exposure"])
+    );
+
+    for marker in &markers {
+        assert_eq!(marker["configName"], CMAB_NAME, "{marker}");
+        if marker["action"] != "end" {
+            continue;
+        }
+        assert_eq!(marker["success"], true, "{marker}");
+        if marker["key"] == "log_cmab_exposure" {
+            assert_eq!(
+                marker["evaluationDetails"]["reason"], "Network:Recognized",
+                "{marker}"
+            );
+        } else {
+            // ranking doesn't produce evaluation details
+            assert!(marker["evaluationDetails"].is_null(), "{marker}");
+        }
+    }
+}

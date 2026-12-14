@@ -40,6 +40,10 @@ pub enum KeyType {
     ManuallyLogExperimentExposure,
     #[serde(rename = "manually_log_layer_parameter_exposure")]
     ManuallyLogLayerParameterExposure,
+    #[serde(rename = "get_cmab_ranked_groups")]
+    GetCmabRankedGroups,
+    #[serde(rename = "log_cmab_exposure")]
+    LogCmabExposure,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

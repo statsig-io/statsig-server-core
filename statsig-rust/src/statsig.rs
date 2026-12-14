@@ -1326,6 +1326,7 @@ impl Statsig {
         // event-logger, and queue ownership before touching their state or the
         // inherited spec-store lock.
         let user_internal = self.internalize_user(user);
+        let api_call = self.start_api_call(KeyType::GetCmabRankedGroups, cmab_name);
         self.event_logger.increment_non_exposure_checks(cmab_name);
 
         let data = read_lock_or_else!(self.spec_store.data, {
@@ -1336,6 +1337,7 @@ impl Statsig {
                     "Failed to acquire read lock for spec store data".to_string()
                 )
             );
+            self.end_api_call_with_success(api_call, false);
             return vec![];
         });
         let mut context = self.create_standard_eval_context(
@@ -1345,7 +1347,10 @@ impl Statsig {
             self.override_adapter.as_ref(),
             true,
         );
-        get_cmab_ranked_list(&mut context, cmab_name)
+        let ranked_groups = get_cmab_ranked_list(&mut context, cmab_name);
+        // the ranked list comes without evaluation details
+        self.end_api_call_with_success(api_call, true);
+        ranked_groups
     }
 
     pub fn log_cmab_exposure_for_group(
@@ -1355,8 +1360,12 @@ impl Statsig {
         group_id: String,
     ) {
         let user_internal = self.internalize_user(user);
+        let api_call = self.start_api_call(KeyType::LogCmabExposure, cmab_name);
 
         let mut experiment = self.get_experiment_impl(&user_internal, cmab_name, None);
+        // like check_gate, the call ends after the evaluation and before the
+        // exposure is enqueued, so its duration excludes queueing the exposure
+        self.end_api_call(api_call, Some(&experiment.details));
         experiment.rule_id = group_id;
 
         self.event_logger.enqueue(EnqueueExperimentExpoOp {
