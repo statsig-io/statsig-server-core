@@ -1,6 +1,6 @@
 import {
   getArchInfo,
-  getDockerImageTag,
+  getDockerPackageBuildImage,
   isLinux,
 } from '@/utils/docker_utils.js';
 import { BASE_DIR, getRootedPath } from '@/utils/file_utils.js';
@@ -11,7 +11,11 @@ import { BuilderOptions } from './builder-options.js';
 
 export function buildPython(options: BuilderOptions) {
   const { docker } = getArchInfo(options.arch);
-  const tag = getDockerImageTag(options.os, options.arch);
+  const tag = getDockerPackageBuildImage(
+    options.os,
+    options.arch,
+    options.docker && options.skipDockerBuild,
+  );
   const pyDir = getRootedPath('statsig-pyo3');
 
   const target = getTarget(options);
@@ -36,6 +40,7 @@ export function buildPython(options: BuilderOptions) {
 
   const dockerCommand = [
     'docker run --rm',
+    options.skipDockerBuild && process.env.GITHUB_ACTIONS === 'true' ? '--pull=never' : '',
     `--platform ${docker}`,
     `-v "${BASE_DIR}":/app`,
     `-v "/tmp/statsig-server-core/root-cargo-registry:/root/.cargo/registry"`,

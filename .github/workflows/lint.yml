@@ -27,7 +27,7 @@ jobs:
           tar -xzf "$validator_dir/actionlint.tar.gz" -C "$validator_dir" actionlint
           "$validator_dir/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
 
-      - name: Validate release build planning
+      - name: Test release build planning and compiler image preparation
         run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
 
   # ------------------------------------------------------------ [ Clippy ]
