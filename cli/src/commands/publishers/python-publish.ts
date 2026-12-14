@@ -5,73 +5,57 @@ import path from 'node:path';
 
 import { PublisherOptions } from './publisher-options.js';
 
-const REQUIRED_WHEEL_SUFFIXES = [
-  'macosx_10_12_x86_64.whl',
-  'macosx_11_0_arm64.whl',
-  'manylinux_2_17_aarch64.manylinux2014_aarch64.whl',
-  'manylinux_2_17_x86_64.manylinux2014_x86_64.whl',
-  'musllinux_1_2_aarch64.whl',
-  'musllinux_1_2_x86_64.whl',
-  'win_amd64.whl',
-  'win32.whl',
+const REQUIRED_PLATFORMS = [
+  'macosx_10_12_x86_64',
+  'macosx_11_0_arm64',
+  'manylinux_2_17_aarch64.manylinux2014_aarch64',
+  'manylinux_2_17_x86_64.manylinux2014_x86_64',
+  'musllinux_1_2_aarch64',
+  'musllinux_1_2_x86_64',
+  'win_amd64',
+  'win32',
 ];
+
+// A wheel can list equivalent platform tags in either order.
+function platformKey(platform: string) {
+  return platform.split('.').sort().join('.');
+}
+
+export function validateWheelPlatforms(basenames: string[]) {
+  const missing = new Set(REQUIRED_PLATFORMS.map(platformKey));
+  for (const basename of basenames) {
+    const match = /-cp\d+-abi3-([^-]+)\.whl$/.exec(basename);
+    if (!match || !missing.delete(platformKey(match[1]))) {
+      throw new Error(`Unexpected or duplicate wheel: ${basename}`);
+    }
+  }
+  if (missing.size > 0) {
+    throw new Error(
+      `Missing wheel platforms: ${Array.from(missing).join(', ')}`,
+    );
+  }
+}
 
 export async function publishPython(options: PublisherOptions) {
   Log.stepBegin('Uploading to PyPI');
+
+  Log.stepBegin('Listing files to upload');
+
+  const wheelsToUpload = listFiles(
+    options.workingDir,
+    'statsig_python_core*.whl',
+  ).filter((file) => !file.endsWith('-win_arm64.whl'));
+  validateWheelPlatforms(wheelsToUpload.map((file) => path.basename(file)));
+  for (const file of wheelsToUpload) {
+    Log.stepProgress(`Found file ${file}`);
+  }
+
+  Log.stepEnd('Finished listing files');
 
   const { maturinVersion, pythonVersion, pipVersion } = getToolInfo();
   Log.stepProgress(`Maturin: ${maturinVersion}`);
   Log.stepProgress(`Python: ${pythonVersion}`);
   Log.stepEnd(`Pip: ${pipVersion}`);
-
-  Log.stepBegin('Listing files to upload');
-
-  const wheels: Record<string, string> = {};
-  listFiles(options.workingDir, 'statsig_python_core*.whl').forEach((file) => {
-    const basename = path.basename(file);
-    wheels[basename] = file;
-  });
-
-  const toFind = [...REQUIRED_WHEEL_SUFFIXES];
-  let allValid = true;
-
-  Object.entries(wheels).forEach(([basename, file]) => {
-    // Skip win_arm64 flavors
-    if (basename.includes('win_arm64')) {
-      Log.stepProgress(`Skipping ${basename} (win_arm64 flavor)`);
-      return;
-    }
-
-    const isAbi3Wheel = /-cp\d+-abi3-/.test(basename);
-    const found = toFind.findIndex((suffix) => basename.endsWith(suffix));
-    if (!isAbi3Wheel || found === -1) {
-      Log.stepProgress(`File not expected: ${basename}`, 'failure');
-      allValid = false;
-    } else {
-      Log.stepProgress(`Found file ${basename}: ${file}`);
-      toFind.splice(found, 1);
-    }
-  });
-
-  if (!allValid) {
-    Log.stepEnd('Some files were not expected', 'failure');
-    process.exit(1);
-  }
-
-  if (toFind.length > 0) {
-    Log.stepEnd(
-      `Not all files were found. Missing: ${toFind.join(', ')}`,
-      'failure',
-    );
-    process.exit(1);
-  }
-
-  Log.stepEnd('Finished listing files');
-
-  // Filter out win_arm64 wheels before uploading
-  const wheelsToUpload = Object.entries(wheels)
-    .filter(([basename]) => !basename.includes('win_arm64'))
-    .map(([, file]) => file);
 
   const command = [
     'maturin upload',
