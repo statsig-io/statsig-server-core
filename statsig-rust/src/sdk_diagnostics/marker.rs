@@ -44,6 +44,8 @@ pub enum KeyType {
     GetCmabRankedGroups,
     #[serde(rename = "log_cmab_exposure")]
     LogCmabExposure,
+    #[serde(rename = "get_entity_list")]
+    GetEntityList,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

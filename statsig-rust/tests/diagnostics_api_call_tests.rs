@@ -782,3 +782,68 @@ async fn test_cmab_calls_are_logged_under_their_own_keys() {
         }
     }
 }
+
+// ------------------------------------------------------------------------------- [ Entity Lists ]
+
+fn call_every_entity_list_method(statsig: &Statsig, _user: &StatsigUser) {
+    statsig.get_feature_gate_list();
+    statsig.get_dynamic_config_list();
+    statsig.get_experiment_list();
+    statsig.get_autotune_list();
+    statsig.get_parameter_store_list();
+    statsig.get_layer_list();
+}
+
+#[tokio::test]
+#[serial]
+async fn test_entity_list_calls_are_logged_with_the_entity_type() {
+    let (_mock_scrapi, logger, statsig) = setup("secret-diag-api-call-entity-list", 10000.0).await;
+
+    let markers = collect_api_call_markers_with(
+        &statsig,
+        &logger,
+        Duration::from_secs(5),
+        call_every_entity_list_method,
+        &["get_entity_list"],
+    )
+    .await;
+    statsig.shutdown().await.unwrap();
+
+    let keys: HashSet<&str> = markers.iter().filter_map(|m| m["key"].as_str()).collect();
+    assert_eq!(keys, HashSet::from(["get_entity_list"]));
+
+    let entity_types: HashSet<&str> = markers
+        .iter()
+        .filter_map(|m| m["configName"].as_str())
+        .collect();
+    assert_eq!(
+        entity_types,
+        HashSet::from([
+            "feature_gate",
+            "dynamic_config",
+            "experiment",
+            "autotune",
+            "parameter_store",
+            "layer",
+        ])
+    );
+    for marker in markers.iter().filter(|m| m["action"] == "end") {
+        assert_eq!(marker["success"], true, "{marker}");
+        assert!(marker["evaluationDetails"].is_null(), "{marker}");
+    }
+}
+
+// get_entity_list sends both markers without recovering the background tasks
+#[cfg(unix)]
+#[test]
+#[serial]
+fn test_entity_lists_in_a_forked_child_log_only_complete_pairs() {
+    assert!(forked_child_logs_only_complete_pairs(
+        "secret-diag-api-call-entity-list-after-fork",
+        "eval_proj_dcs.json",
+        "get_entity_list",
+        |statsig, _user| {
+            let _ = statsig.get_feature_gate_list();
+        },
+    ));
+}

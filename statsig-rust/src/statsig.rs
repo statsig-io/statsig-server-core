@@ -1482,33 +1482,37 @@ impl Statsig {
 
 impl Statsig {
     pub fn get_feature_gate_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("feature_gates", "feature_gate")
+        self.get_entity_list("feature_gate", "feature_gates", "feature_gate")
     }
 
     pub fn get_dynamic_config_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("dynamic_configs", "dynamic_config")
+        self.get_entity_list("dynamic_config", "dynamic_configs", "dynamic_config")
     }
 
     pub fn get_experiment_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("dynamic_configs", "experiment")
+        self.get_entity_list("experiment", "dynamic_configs", "experiment")
     }
 
     pub fn get_autotune_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("dynamic_configs", "autotune")
+        self.get_entity_list("autotune", "dynamic_configs", "autotune")
     }
 
     pub fn get_parameter_store_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("param_stores", "*")
+        self.get_entity_list("parameter_store", "param_stores", "*")
     }
 
     pub fn get_layer_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("layer_configs", "*")
+        self.get_entity_list("layer", "layer_configs", "*")
+    }
+
+    /// `entity_type` is the api_call configName; the rest select spec store keys.
+    fn get_entity_list(&self, entity_type: &str, top_level_key: &str, entity: &str) -> Vec<String> {
+        let api_call = self.start_api_call(KeyType::GetEntityList, entity_type);
+        let names = self
+            .spec_store
+            .unperformant_keys_entity_filter(top_level_key, entity);
+        self.end_api_call(api_call, None);
+        names
     }
 
     pub fn __get_parsed_user_agent_value(
