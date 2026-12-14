@@ -28,6 +28,8 @@ pub enum KeyType {
     GetLayer,
     #[serde(rename = "get_client_initialize_response")]
     GetClientInitializeResponse,
+    #[serde(rename = "get_parameter_store")]
+    GetParameterStore,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

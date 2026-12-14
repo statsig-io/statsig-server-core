@@ -44,7 +44,7 @@ use crate::output_logger::{initialize_output_logger, shutdown_output_logger};
 use crate::persistent_storage::persistent_values_manager::{
     PersistentValuesManager, StickyRuleFilter,
 };
-use crate::sdk_diagnostics::api_call_diagnostics::ApiCallDiagnostics;
+use crate::sdk_diagnostics::api_call_diagnostics::{ApiCallDiagnostics, InternalCallScope};
 use crate::sdk_diagnostics::diagnostics::{ContextType, Diagnostics};
 use crate::sdk_diagnostics::marker::{ActionType, KeyType, Marker};
 use crate::sdk_event_emitter::SdkEventEmitter;
@@ -746,6 +746,9 @@ struct ApiCallMarker {
     key: KeyType,
     config_name: String,
     marker_id: String,
+    // calls made while this one is open (e.g. the store lookup inside a
+    // parameter getter) are part of it, not separate API calls
+    _nested: InternalCallScope,
 }
 
 impl Statsig {
@@ -767,14 +770,28 @@ impl Statsig {
         }
     }
 
+    /// Calls this instance makes until the scope is dropped are part of the
+    /// current call (e.g. a parameter read's gate check) and aren't recorded.
+    pub(crate) fn enter_internal_api_call(&self) -> InternalCallScope {
+        self.api_call_diagnostics.enter_internal_call()
+    }
+
     /// Adds an api_call start marker if this call falls in a sampled window.
     /// Unsampled calls (nearly all of them) cost one atomic load.
     fn start_api_call(&self, key: KeyType, config_name: &str) -> Option<ApiCallMarker> {
         let marker_id = self.api_call_diagnostics.try_record_call()?;
+        // After a fork or runtime reset, the diagnostics listener resubscribes
+        // asynchronously during the restart. A start marker sent before then is
+        // dropped and its end marker arrives alone, so leave the call unrecorded.
+        if !self.background_tasks_running() {
+            self.ensure_background_tasks_running();
+            return None;
+        }
         let call = ApiCallMarker {
             key,
             config_name: config_name.to_string(),
             marker_id,
+            _nested: self.api_call_diagnostics.enter_internal_call(),
         };
         self.ops_stats
             .add_marker(call.marker(ActionType::Start), ContextType::ApiCall);
@@ -1073,15 +1090,24 @@ impl Statsig {
         fallback: Option<T>,
         options: Option<ParameterStoreEvaluationOptions>,
     ) -> Option<T> {
+        let api_call = self.start_api_call(KeyType::GetParameterStore, parameter_store_name);
         let store = self.get_parameter_store_with_user_and_options(
             Some(user),
             parameter_store_name,
             options.unwrap_or_default(),
         );
-        match fallback {
-            Some(fallback) => Some(store.get(user, parameter_name, fallback)),
-            None => store.get_opt(user, parameter_name),
-        }
+        let (value, backing_details) = store.get_opt_with_details(user, parameter_name);
+        let value = match fallback {
+            Some(fallback) => Some(value.unwrap_or(fallback)),
+            None => value,
+        };
+        // the backing evaluation explains a fallback (e.g. a missing config)
+        // that the store's own details would report as Recognized
+        self.end_api_call(
+            api_call,
+            Some(backing_details.as_ref().unwrap_or(&store.details)),
+        );
+        value
     }
 
     #[must_use]
@@ -1126,6 +1152,22 @@ impl Statsig {
     }
 
     fn get_parameter_store_with_user_and_options(
+        &self,
+        user: Option<&StatsigUser>,
+        parameter_store_name: &str,
+        options: ParameterStoreEvaluationOptions,
+    ) -> ParameterStore<'_> {
+        let api_call = self.start_api_call(KeyType::GetParameterStore, parameter_store_name);
+        let store = self.get_parameter_store_with_user_and_options_impl(
+            user,
+            parameter_store_name,
+            options,
+        );
+        self.end_api_call(api_call, Some(&store.details));
+        store
+    }
+
+    fn get_parameter_store_with_user_and_options_impl(
         &self,
         user: Option<&StatsigUser>,
         parameter_store_name: &str,
@@ -1468,6 +1510,13 @@ impl Statsig {
     /// The common path returns after atomic state checks.
     fn ensure_background_tasks_running(&self) {
         self.restart_background_tasks(false, None);
+    }
+
+    /// Whether this instance's background tasks, including its ops stats
+    /// listeners, have finished starting in the current process and runtime.
+    fn background_tasks_running(&self) -> bool {
+        self.background_tasks_started_pid.load(Ordering::SeqCst) == current_pid()
+            && self.background_tasks_started_epoch.load(Ordering::SeqCst) == current_runtime_epoch()
     }
 
     /// Restores this instance's background loops after a process fork and

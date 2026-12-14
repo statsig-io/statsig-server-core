@@ -268,9 +268,27 @@ impl ParameterStore<'_> {
     }
 
     pub fn get_opt<T: DeserializeOwned>(&self, user: &StatsigUser, param_name: &str) -> Option<T> {
-        let param = self.parameters.get(param_name)?;
+        self.get_opt_with_details(user, param_name).0
+    }
+
+    /// Like `get_opt`, but also returns the evaluation details of the
+    /// config/experiment/layer behind the parameter, so a fallback can be
+    /// explained (e.g. `Unrecognized` when the backing config is missing).
+    pub(crate) fn get_opt_with_details<T: DeserializeOwned>(
+        &self,
+        user: &StatsigUser,
+        param_name: &str,
+    ) -> (Option<T>, Option<EvaluationDetails>) {
+        let Some(param) = self.parameters.get(param_name) else {
+            return (None, None);
+        };
+        // the gate/config/experiment/layer behind a parameter is read on the
+        // user's behalf, so it isn't recorded as a separate api_call
+        let _internal = self._statsig_ref.enter_internal_api_call();
         match param {
-            Parameter::StaticValue(static_value) => from_value(static_value.value.clone()).ok(),
+            Parameter::StaticValue(static_value) => {
+                (from_value(static_value.value.clone()).ok(), None)
+            }
             Parameter::Gate(gate) => {
                 let res = self._statsig_ref.check_gate_with_options(
                     user,
@@ -281,7 +299,7 @@ impl ParameterStore<'_> {
                     true => gate.pass_value.clone(),
                     false => gate.fail_value.clone(),
                 };
-                from_value(val).ok()
+                (from_value(val).ok(), None)
             }
             Parameter::DynamicConfig(dynamic_config) => {
                 let res = self._statsig_ref.get_dynamic_config_with_options(
@@ -289,7 +307,7 @@ impl ParameterStore<'_> {
                     &dynamic_config.config_name,
                     self.options.into(),
                 );
-                res.get_opt(&dynamic_config.param_name)?
+                (res.get_opt(&dynamic_config.param_name), Some(res.details))
             }
             Parameter::Experiment(experiment) => {
                 let res = self._statsig_ref.get_experiment_with_options(
@@ -297,7 +315,7 @@ impl ParameterStore<'_> {
                     &experiment.experiment_name,
                     self.options.into(),
                 );
-                res.get_opt(&experiment.param_name)?
+                (res.get_opt(&experiment.param_name), Some(res.details))
             }
             Parameter::Layer(layer) => {
                 let res = self._statsig_ref.get_layer_with_options(
@@ -305,7 +323,7 @@ impl ParameterStore<'_> {
                     &layer.layer_name,
                     self.options.into(),
                 );
-                res.get_opt(&layer.param_name)?
+                (res.get_opt(&layer.param_name), Some(res.details))
             }
         }
     }
