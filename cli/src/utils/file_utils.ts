@@ -83,7 +83,7 @@ export function zipFile(filepath: string, outputZipPath: string) {
   zip.writeZip(outputZipPath);
 }
 
-export function zipDirectory(dirpath: string, outputZipPath: string) {
+export function zipDirectory(dirpath: string, outputZipPath: string, entryTime?: Date) {
   const zip = new AdmZip();
   
   const files = readdirSync(dirpath);
@@ -93,7 +93,10 @@ export function zipDirectory(dirpath: string, outputZipPath: string) {
     
     if (stat.isFile()) {
       const fileContent = fs.readFileSync(filePath);
-      zip.addFile(file, fileContent);
+      const entry = zip.addFile(file, fileContent);
+      if (entryTime) {
+        entry.header.time = entryTime;
+      }
     }
   }
   
