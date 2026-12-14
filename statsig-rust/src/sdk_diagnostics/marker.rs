@@ -32,6 +32,14 @@ pub enum KeyType {
     GetParameterStore,
     #[serde(rename = "log_event")]
     LogEvent,
+    #[serde(rename = "manually_log_gate_exposure")]
+    ManuallyLogGateExposure,
+    #[serde(rename = "manually_log_dynamic_config_exposure")]
+    ManuallyLogDynamicConfigExposure,
+    #[serde(rename = "manually_log_experiment_exposure")]
+    ManuallyLogExperimentExposure,
+    #[serde(rename = "manually_log_layer_parameter_exposure")]
+    ManuallyLogLayerParameterExposure,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

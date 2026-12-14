@@ -1839,11 +1839,13 @@ impl Statsig {
     }
 
     pub fn manually_log_gate_exposure(&self, user: &StatsigUser, gate_name: &str) {
+        let api_call = self.start_api_call(KeyType::ManuallyLogGateExposure, gate_name);
         let interned_gate_name = InternedString::from_str_ref(gate_name);
         let user_internal = self.internalize_user(user);
 
         let (details, evaluation) =
             self.evaluate_spec_raw(&user_internal, gate_name, &SpecType::Gate, None);
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger.enqueue(EnqueueExposureOp::gate_exposure(
             &user_internal,
@@ -1918,6 +1920,10 @@ impl Statsig {
         user: &StatsigUser,
         dynamic_config_name: &str,
     ) {
+        let api_call = self.start_api_call(
+            KeyType::ManuallyLogDynamicConfigExposure,
+            dynamic_config_name,
+        );
         let interned_dynamic_config_name = InternedString::from_str_ref(dynamic_config_name);
         let user_internal = self.internalize_user(user);
 
@@ -1927,6 +1933,7 @@ impl Statsig {
             &SpecType::DynamicConfig,
             None,
         );
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger
             .enqueue(EnqueueExposureOp::dynamic_config_exposure(
@@ -2008,10 +2015,12 @@ impl Statsig {
     }
 
     pub fn manually_log_experiment_exposure(&self, user: &StatsigUser, experiment_name: &str) {
+        let api_call = self.start_api_call(KeyType::ManuallyLogExperimentExposure, experiment_name);
         let interned_experiment_name = InternedString::from_str_ref(experiment_name);
         let user_internal = self.internalize_user(user);
         let (details, evaluation) =
             self.evaluate_spec_raw(&user_internal, experiment_name, &SpecType::Experiment, None);
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger
             .enqueue(EnqueueExposureOp::experiment_exposure(
@@ -2260,11 +2269,13 @@ impl Statsig {
         layer_name: &str,
         parameter_name: String,
     ) {
+        let api_call = self.start_api_call(KeyType::ManuallyLogLayerParameterExposure, layer_name);
         let interned_layer_name = InternedString::from_str_ref(layer_name);
         let interned_parameter_name = InternedString::from_string(parameter_name);
         let user_internal = self.internalize_user(user);
         let (details, evaluation) =
             self.evaluate_spec_raw(&user_internal, layer_name, &SpecType::Layer, None);
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger
             .enqueue(EnqueueExposureOp::layer_param_exposure(

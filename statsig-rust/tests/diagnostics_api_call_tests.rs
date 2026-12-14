@@ -648,3 +648,78 @@ fn test_numeric_log_events_in_a_forked_child_log_only_complete_pairs() {
         |statsig, user| statsig.log_event_with_number(user, "event_number_value", Some(1.5), None),
     ));
 }
+
+// ------------------------------------------------------------------------------- [ Manual Exposures ]
+
+const MANUAL_EXPOSURE_CALLS: &[(&str, &str)] = &[
+    ("manually_log_gate_exposure", "test_public"),
+    ("manually_log_dynamic_config_exposure", "test_email_config"),
+    (
+        "manually_log_experiment_exposure",
+        "experiment_with_many_params",
+    ),
+    (
+        "manually_log_layer_parameter_exposure",
+        "layer_with_many_params",
+    ),
+];
+
+fn call_every_manual_exposure_method(statsig: &Statsig, user: &StatsigUser) {
+    statsig.manually_log_gate_exposure(user, "test_public");
+    statsig.manually_log_dynamic_config_exposure(user, "test_email_config");
+    statsig.manually_log_experiment_exposure(user, "experiment_with_many_params");
+    statsig.manually_log_layer_parameter_exposure(
+        user,
+        "layer_with_many_params",
+        "a_string".to_string(),
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn test_manual_exposure_calls_are_logged_under_their_own_keys() {
+    let (_mock_scrapi, logger, statsig) =
+        setup("secret-diag-api-call-manual-exposure", 10000.0).await;
+
+    let expected_keys: Vec<&str> = MANUAL_EXPOSURE_CALLS.iter().map(|(k, _)| *k).collect();
+    let markers = collect_api_call_markers_with(
+        &statsig,
+        &logger,
+        Duration::from_secs(5),
+        call_every_manual_exposure_method,
+        &expected_keys,
+    )
+    .await;
+    statsig.shutdown().await.unwrap();
+
+    // their evaluations aren't counted as check_gate/get_experiment etc.
+    let keys: HashSet<&str> = markers.iter().filter_map(|m| m["key"].as_str()).collect();
+    assert_eq!(keys, expected_keys.iter().copied().collect::<HashSet<_>>());
+
+    for (key, config_name) in MANUAL_EXPOSURE_CALLS {
+        let end = markers
+            .iter()
+            .find(|m| m["key"] == *key && m["action"] == "end")
+            .unwrap_or_else(|| panic!("no end marker for {key}"));
+        assert_eq!(end["configName"], *config_name, "{end}");
+        assert_eq!(end["success"], true, "{end}");
+        assert_eq!(
+            end["evaluationDetails"]["reason"], "Network:Recognized",
+            "{end}"
+        );
+    }
+}
+
+// the manual exposure methods start their marker before internalize_user
+// recovers the background tasks
+#[cfg(unix)]
+#[test]
+#[serial]
+fn test_manual_exposures_in_a_forked_child_log_only_complete_pairs() {
+    assert!(forked_child_logs_only_complete_pairs(
+        "secret-diag-api-call-manual-exposure-after-fork",
+        "eval_proj_dcs.json",
+        "manually_log_gate_exposure",
+        |statsig, user| statsig.manually_log_gate_exposure(user, "test_public"),
+    ));
+}
