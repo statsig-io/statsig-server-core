@@ -45,6 +45,7 @@ mod data_store_lifecycle;
 pub mod evaluation;
 pub mod event_logging;
 pub mod experimental;
+pub mod exposure_delivery;
 pub mod gcir;
 pub mod global_configs;
 pub mod hashing;

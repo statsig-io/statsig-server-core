@@ -200,6 +200,7 @@ impl StatsigOptions<'_> {
 
         self.observability_client = None;
         let inner = StatsigOptionsActual {
+            exposure_adapter: None,
             data_store: self
                 .data_store
                 .map(|store| Arc::new(store) as Arc<dyn DataStoreTrait>),

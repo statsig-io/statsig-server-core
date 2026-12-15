@@ -24,6 +24,17 @@ pub struct EnqueueExperimentExpoOp<'a> {
 }
 
 impl EnqueueOperation for EnqueueExperimentExpoOp<'_> {
+    fn adapter_metadata(&self) -> (Option<&str>, Option<&str>, bool) {
+        (
+            self.experiment.group_name.as_deref(),
+            Some(self.experiment.id_type.as_str()),
+            self.experiment
+                .__evaluation
+                .as_ref()
+                .is_some_and(|e| e.is_user_in_experiment == Some(true)),
+        )
+    }
+
     fn as_exposure(&self) -> Option<&impl QueuedExposure<'_>> {
         Some(self)
     }

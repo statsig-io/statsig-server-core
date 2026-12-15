@@ -1,7 +1,7 @@
 use super::{
     event_queue::{
         queue::{EventQueue, QueueReconcileResult, RetainedBatch},
-        queued_event::{EnqueueOperation, QueuedEvent},
+        queued_event::{AdapterMetadata, EnqueueOperation, QueuedEvent},
         queued_secondary_expo::EnqueueSecondaryExposureAsPrimaryOp,
     },
     exposure_sampling::ExposureSampling,
@@ -118,6 +118,7 @@ pub struct EventLogger {
     queue: EventQueue,
     http_stats: HttpRouteStats,
     observed_http_flush: arc_swap::ArcSwap<HttpFlushGeneration>,
+    pub exposure_delivery: Option<Arc<crate::exposure_delivery::ExposureDelivery>>,
     options: Arc<StatsigOptions>,
     logging_adapter: Arc<dyn EventLoggingAdapter>,
     event_sampler: ExposureSampling,
@@ -148,6 +149,10 @@ impl EventLogger {
         let me = Arc::new(Self {
             http_stats: HttpRouteStats::default(),
             observed_http_flush: arc_swap::ArcSwap::from_pointee(HttpFlushGeneration::default()),
+            exposure_delivery: options
+                .exposure_adapter
+                .as_ref()
+                .map(|a| crate::exposure_delivery::ExposureDelivery::new(a.clone(), statsig_rt)),
             queue: EventQueue::new(
                 options
                     .event_logging_max_queue_size
@@ -192,56 +197,100 @@ impl EventLogger {
         }
 
         let sec_expo_as_primary_active = self.sec_expo_experiment.should_log_as_primary();
-        let decision = self
-            .event_sampler
-            .get_sampling_decision(&operation, sec_expo_as_primary_active);
+        let decision = if self.exposure_delivery.is_some() {
+            self.event_sampler.get_byo_decision(&operation)
+        } else {
+            self.event_sampler
+                .get_sampling_decision(&operation, sec_expo_as_primary_active)
+        };
 
+        let should_log_parent = decision.should_log();
+        if !should_log_parent && !sec_expo_as_primary_active {
+            return;
+        }
+        let metadata = if self.exposure_delivery.is_some() && should_log_parent {
+            AdapterMetadata::capture(&operation)
+        } else {
+            AdapterMetadata::default()
+        };
+        let pending_event = operation.into_queued_event(decision);
         if sec_expo_as_primary_active {
-            let should_log_parent = decision.should_log();
-            let pending_event = operation.into_queued_event(decision);
             self.enqueue_event_with_secondary_exposures_as_primary(
                 pending_event,
                 should_log_parent,
+                metadata,
             );
-            return;
+        } else {
+            self.add_pending_event(pending_event, metadata);
         }
-
-        if !decision.should_log() {
-            return;
-        }
-
-        let pending_event = operation.into_queued_event(decision);
-        self.add_pending_event(pending_event);
     }
 
     fn enqueue_event_with_secondary_exposures_as_primary(
         &self,
         mut pending_event: QueuedEvent,
         should_log_parent: bool,
+        metadata: AdapterMetadata,
     ) {
         let Some(exposure_time) = pending_event.exposure_time() else {
             if should_log_parent {
-                self.add_pending_event(pending_event);
+                self.add_pending_event(pending_event, metadata);
             }
             return;
         };
+        let saved_legacy_context = if self.exposure_delivery.is_some() {
+            match &pending_event {
+                QueuedEvent::GateExposure(e) => e.secondary_exposures.clone(),
+                QueuedEvent::ConfigExposure(e) => e.secondary_exposures.clone(),
+                QueuedEvent::ExperimentExposure(e) => e.secondary_exposures.clone(),
+                QueuedEvent::LayerParamExposure(e) => e.secondary_exposures.clone(),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let saved_context = if self.exposure_delivery.is_some() {
+            match &pending_event {
+                QueuedEvent::Exposure(e) => Some((
+                    e.data.secondary_exposures.clone(),
+                    e.data.undelegated_secondary_exposures.clone(),
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let secondary_exposures = pending_event.take_secondary_exposures_for_primary_logging();
+        if let (Some((secondary, undelegated)), QueuedEvent::Exposure(e)) =
+            (saved_context, &mut pending_event)
+        {
+            e.data.secondary_exposures = secondary;
+            e.data.undelegated_secondary_exposures = undelegated;
+        }
+        if let Some(secondary) = saved_legacy_context {
+            match &mut pending_event {
+                QueuedEvent::GateExposure(e) => e.secondary_exposures = Some(secondary),
+                QueuedEvent::ConfigExposure(e) => e.secondary_exposures = Some(secondary),
+                QueuedEvent::ExperimentExposure(e) => e.secondary_exposures = Some(secondary),
+                QueuedEvent::LayerParamExposure(e) => e.secondary_exposures = Some(secondary),
+                _ => {}
+            }
+        }
         if secondary_exposures.is_empty() {
             if should_log_parent {
-                self.add_pending_event(pending_event);
+                self.add_pending_event(pending_event, metadata);
             }
             return;
         }
 
         let Some(user) = pending_event.user_for_secondary_exposures() else {
             if should_log_parent {
-                self.add_pending_event(pending_event);
+                self.add_pending_event(pending_event, metadata);
             }
             return;
         };
 
         if should_log_parent {
-            self.add_pending_event(pending_event);
+            self.add_pending_event(pending_event, metadata);
         }
 
         for secondary_exposure in secondary_exposures {
@@ -251,14 +300,25 @@ impl EventLogger {
                 exposure_time,
             };
 
-            let decision = self.event_sampler.get_sampling_decision(&operation, false);
+            let decision = if self.exposure_delivery.is_some() {
+                self.event_sampler.get_byo_decision(&operation)
+            } else {
+                self.event_sampler.get_sampling_decision(&operation, false)
+            };
             if decision.should_log() {
-                self.add_pending_event(operation.into_queued_event(decision));
+                self.add_pending_event(
+                    operation.into_queued_event(decision),
+                    AdapterMetadata::default(),
+                );
             }
         }
     }
 
-    fn add_pending_event(&self, pending_event: QueuedEvent) {
+    fn add_pending_event(&self, pending_event: QueuedEvent, metadata: AdapterMetadata) {
+        if let Some(route) = &self.exposure_delivery {
+            route.enqueue_with_metadata(pending_event, metadata);
+            return;
+        }
         self.add_http_pending_event(pending_event, false);
     }
 
@@ -401,12 +461,18 @@ impl EventLogger {
     }
 
     pub fn force_shutdown(&self) {
+        if let Some(route) = &self.exposure_delivery {
+            route.close();
+        }
         self.shutdown_generation.fetch_add(1, Ordering::SeqCst);
         self.shutdown_notify.notify_waiters();
         self.shutdown_notify.notify_one();
     }
 
     pub(crate) fn discard_inherited_events_after_fork(&self) {
+        if let Some(route) = &self.exposure_delivery {
+            route.discard_inherited_records();
+        }
         self.observed_http_flush.store(Arc::default());
         self.queue.clear();
         for counter in [
@@ -638,6 +704,10 @@ impl EventLogger {
         }
     }
 
+    pub fn prepare_standard_queue_for_flush(&self) {
+        self.try_add_non_exposed_checks_event();
+    }
+
     pub fn delivery_queue_stats(&self) -> serde_json::Value {
         let mut stats = self.queue.stats();
         let accepted_standard = self.http_stats.accepted_standard.load(Ordering::Relaxed);
@@ -654,6 +724,9 @@ impl EventLogger {
                 .saturating_sub(accepted)
                 .saturating_sub(lane["retainedCount"].as_u64().unwrap_or(0)));
         }
+        if let Some(route) = &self.exposure_delivery {
+            stats["standard"] = route.stats();
+        }
         stats["http"] = serde_json::json!({
             "attempts":self.http_stats.attempts.load(Ordering::Relaxed),
             "combinedBatches":self.http_stats.combined_batches.load(Ordering::Relaxed),
@@ -662,7 +735,11 @@ impl EventLogger {
             "failures":self.http_stats.failures.load(Ordering::Relaxed),
             "acceptedStandard":accepted_standard,"acceptedDiagnostics":accepted_diagnostics,
         });
-        stats["mode"] = serde_json::json!("default");
+        stats["mode"] = serde_json::json!(if self.exposure_delivery.is_some() {
+            "byo"
+        } else {
+            "default"
+        });
         stats
     }
 
@@ -790,9 +867,10 @@ impl EventLogger {
             return;
         }
 
-        self.add_pending_event(QueuedEvent::Passthrough(
-            StatsigEventInternal::new_non_exposed_checks_event(checks),
-        ));
+        self.add_pending_event(
+            QueuedEvent::Passthrough(StatsigEventInternal::new_non_exposed_checks_event(checks)),
+            AdapterMetadata::default(),
+        );
     }
 
     fn try_log_enqueue_dropped_events(&self) {
