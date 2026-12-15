@@ -1,6 +1,6 @@
 {
   "name": "@statsig/statsig-node-core",
-  "version": "0.24.5-beta.2612141932",
+  "version": "0.24.5-beta.2612151848",
   "main": "index.js",
   "scripts": {
     "test": "jest --colors"
