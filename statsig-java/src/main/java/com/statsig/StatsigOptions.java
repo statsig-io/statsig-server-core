@@ -16,9 +16,11 @@ public class StatsigOptions {
     }
   }
 
+  final ExposureAdapter exposureAdapter;
   private volatile long ref;
 
   private StatsigOptions(Builder builder) {
+    exposureAdapter = builder.exposureAdapter;
     /**
      * WARNING: The order of parameters in this method **MUST MATCH EXACTLY** with the corresponding
      * Rust implementation in `statsig_options_jni.rs`. Any mismatch will cause incorrect values to
@@ -79,6 +81,7 @@ public class StatsigOptions {
     private PersistentStorage persistentStorage;
     private ObservabilityClient observabilityClient;
     private DataStore dataStore;
+    private ExposureAdapter exposureAdapter;
     private OutputLoggerProvider outputLoggerProvider;
     private ProxyConfig proxyConfig;
     private List<SpecAdapterConfig> specAdapterConfigs;
@@ -143,6 +146,14 @@ public class StatsigOptions {
 
     public Builder setExposureDedupeMaxKeys(long exposureDedupeMaxKeys) {
       this.exposureDedupeMaxKeys = exposureDedupeMaxKeys;
+      return this;
+    }
+
+    /**
+     * Routes standard events through this adapter. A null adapter selects default HTTP delivery.
+     */
+    public Builder setExposureAdapter(ExposureAdapter exposureAdapter) {
+      this.exposureAdapter = exposureAdapter;
       return this;
     }
 

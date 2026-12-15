@@ -8,7 +8,7 @@ use crate::jni::jni_utils::{
 use crate::jni::statsig_options_jni::StatsigOptionsJNI;
 use crate::{get_instance_or_noop_c, get_instance_or_return_c};
 use jni::objects::GlobalRef;
-use jni::sys::{jboolean, jclass, jdouble, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jdouble, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use serde_json::Value;
 use statsig_rust::statsig_metadata::StatsigMetadata;
@@ -31,6 +31,43 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigCreate(
     sdk_key: JString,
     options_ref: jlong,
 ) -> jlong {
+    create_statsig(&mut env, sdk_key, options_ref, None)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_statsig_StatsigJNI_statsigCreateWithExposureAdapter(
+    mut env: JNIEnv,
+    _class: JClass,
+    sdk_key: JString,
+    options_ref: jlong,
+    adapter: JObject,
+) -> jlong {
+    use super::statsig_exposure_adapter_jni::JavaExposureAdapter;
+    match JavaExposureAdapter::new(&env, adapter) {
+        Ok(adapter) => create_statsig(
+            &mut env,
+            sdk_key,
+            options_ref,
+            Some(std::sync::Arc::new(adapter)),
+        ),
+        Err(_) => {
+            if !env.exception_check().unwrap_or(true) {
+                let _ = env.throw_new(
+                    "java/lang/IllegalStateException",
+                    "Could not register exposure adapter",
+                );
+            }
+            0
+        }
+    }
+}
+
+fn create_statsig(
+    env: &mut JNIEnv,
+    sdk_key: JString,
+    options_ref: jlong,
+    adapter: Option<std::sync::Arc<dyn statsig_rust::exposure_delivery::ExposureAdapter>>,
+) -> jlong {
     let sdk_key: String = match env.get_string(&sdk_key) {
         Ok(s) => s.into(),
         Err(_) => return 0,
@@ -45,7 +82,12 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigCreate(
         None => log_d!(TAG, "No options loaded for ref {}", options_ref_u64),
     }
 
-    let inst = Statsig::new(&sdk_key, options_jni);
+    let mut options = options_jni;
+    if let Some(adapter) = adapter {
+        let options = options.get_or_insert_with(Default::default);
+        std::sync::Arc::make_mut(options).exposure_adapter = Some(adapter);
+    }
+    let inst = Statsig::new(&sdk_key, options);
 
     match InstanceRegistry::register(inst) {
         Some(id) => {
@@ -72,7 +114,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRelease(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigInitialize(
     env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     callback: JObject,
 ) {
@@ -117,7 +159,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigInitialize(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigInitializeWithDetails(
     env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     callback: JObject,
 ) {
@@ -203,7 +245,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigInitializeWithDetails(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigShutdown(
     env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     callback: JObject,
 ) {
@@ -236,6 +278,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigShutdown(
         }
     };
 
+    statsig.seal_exposure_delivery();
     rt_handle.spawn(async move {
         if let Err(e) = statsig.shutdown().await {
             log_e!(TAG, "Failed to gracefully shutdown Statsig: {}", e);
@@ -257,7 +300,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigShutdown(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetClientInitResponse(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     init_response_option: JObject,
@@ -278,7 +321,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetClientInitResponse(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigCheckGate(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     gate_name: JString,
@@ -303,7 +346,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigCheckGate(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForGate(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     gate_name: JString,
 ) -> jstring {
@@ -322,7 +365,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForGate
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperiment(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     exper_name: JString,
@@ -349,7 +392,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperiment(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogExperimentExposure(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     exper_name: JString,
@@ -368,7 +411,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogExperimentExposure(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForExperiment(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exper_name: JString,
 ) -> jstring {
@@ -387,7 +430,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForExpe
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentByGroupName(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exper_name: JString,
     group_name: JString,
@@ -408,7 +451,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentByGroupNa
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentByGroupIdAdvanced(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exper_name: JString,
     group_id: JString,
@@ -429,7 +472,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentByGroupId
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigManuallyLogLayerParamExposure(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     layer_name: JString,
@@ -457,7 +500,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigManuallyLogLayerParamE
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetLayer(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     layer_name: JString,
@@ -484,7 +527,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetLayer(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForLayer(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     layer_name: JString,
 ) -> jstring {
@@ -503,7 +546,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForLaye
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     parameter_store_name: JString,
 ) -> jstring {
@@ -522,7 +565,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterStore(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetStringParameterFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -564,7 +607,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetStringParameterFrom
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetBooleanParameterFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -608,7 +651,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetBooleanParameterFro
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFloatParameterFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -645,7 +688,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFloatParameterFromP
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetIntegerParameterFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -682,7 +725,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetIntegerParameterFro
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetObjectParameterFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -727,7 +770,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetObjectParameterFrom
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetArrayParameterFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -772,7 +815,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetArrayParameterFromP
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetDynamicConfig(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     config_name: JString,
@@ -799,7 +842,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetDynamicConfig(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogDynamicConfigExposure(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     config_name: JString,
@@ -818,7 +861,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogDynamicConfigExposu
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForDynamicConfig(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     config_name: JString,
 ) -> jstring {
@@ -837,7 +880,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFieldsNeededForDyna
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFeatureGate(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     gate_name: JString,
@@ -863,7 +906,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFeatureGate(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetCMABRankedVariants(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     cmab_name: JString,
@@ -884,7 +927,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetCMABRankedVariants(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogCMABExposure(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     cmab_name: JString,
@@ -909,7 +952,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogCMABExposure(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogGateExposure(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     gate_name: JString,
@@ -928,7 +971,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogGateExposure(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogLayerParamExposure(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     layer_json: JString,
     parameter_name: JString,
@@ -954,7 +997,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogLayerParamExposure(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogEvent(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     event_name: JString,
@@ -992,7 +1035,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogEvent(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogEventWithDouble(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     event_name: JString,
@@ -1023,7 +1066,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigLogEventWithDouble(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigIdentify(
     _env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
 ) {
@@ -1035,7 +1078,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigIdentify(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigFlushEvents(
     env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     callback: JObject,
 ) {
@@ -1089,7 +1132,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigFlushEvents(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideGate(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     gate_name: JString,
     id: JString,
@@ -1114,7 +1157,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideGate(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideDynamicConfig(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     config_name: JString,
     id: JString,
@@ -1149,7 +1192,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideDynamicConfig(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideLayer(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     layer_name: JString,
     id: JString,
@@ -1180,7 +1223,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideLayer(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideExperiment(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exp_name: JString,
     id: JString,
@@ -1211,7 +1254,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideExperiment(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideParameterStore(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     parameter_store_name: JString,
     id: JString,
@@ -1246,7 +1289,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideParameterStore
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigOverrideExperimentByGroupName(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exp_name: JString,
     id: JString,
@@ -1297,7 +1340,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_updateStatsigMetadata(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFeatureGateList(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) -> jstring {
     let statsig = get_instance_or_return_c!(Statsig, &(statsig_ref as u64), std::ptr::null_mut());
@@ -1307,7 +1350,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetFeatureGateList(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetDynamicConfigList(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) -> jstring {
     let statsig = get_instance_or_return_c!(Statsig, &(statsig_ref as u64), std::ptr::null_mut());
@@ -1317,7 +1360,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetDynamicConfigList(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentList(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) -> jstring {
     let statsig = get_instance_or_return_c!(Statsig, &(statsig_ref as u64), std::ptr::null_mut());
@@ -1327,7 +1370,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentList(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetAutotuneList(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) -> jstring {
     let statsig = get_instance_or_return_c!(Statsig, &(statsig_ref as u64), std::ptr::null_mut());
@@ -1337,7 +1380,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetAutotuneList(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterStoreList(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) -> jstring {
     let statsig = get_instance_or_return_c!(Statsig, &(statsig_ref as u64), std::ptr::null_mut());
@@ -1347,7 +1390,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterStoreList(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetLayerList(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) -> jstring {
     let statsig = get_instance_or_return_c!(Statsig, &(statsig_ref as u64), std::ptr::null_mut());
@@ -1357,7 +1400,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetLayerList(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterNamesFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -1379,7 +1422,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterNamesFromP
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterTypesFromParameterStore(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     user_ref: jlong,
     parameter_store_name: JString,
@@ -1399,7 +1442,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetParameterTypesFromP
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentGroups(
     mut env: JNIEnv,
-    _class: jclass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exper_name: JString,
 ) -> jstring {
@@ -1414,7 +1457,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigGetExperimentGroups(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveGateOverride(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     gate_name: JString,
     id: JString,
@@ -1437,7 +1480,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveGateOverride(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveDynamicConfigOverride(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     config_name: JString,
     id: JString,
@@ -1460,7 +1503,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveDynamicConfigOve
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveExperimentOverride(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     exp_name: JString,
     id: JString,
@@ -1483,7 +1526,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveExperimentOverri
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveLayerOverride(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     layer_name: JString,
     id: JString,
@@ -1506,7 +1549,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveLayerOverride(
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveParameterStoreOverride(
     mut env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
     parameter_store_name: JString,
     id: JString,
@@ -1529,7 +1572,7 @@ pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveParameterStoreOv
 #[no_mangle]
 pub extern "system" fn Java_com_statsig_StatsigJNI_statsigRemoveAllOverrides(
     _env: JNIEnv,
-    _class: JClass,
+    _receiver: JObject,
     statsig_ref: jlong,
 ) {
     let statsig = get_instance_or_noop_c!(Statsig, &(statsig_ref as u64));

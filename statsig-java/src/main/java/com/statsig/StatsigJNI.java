@@ -38,150 +38,150 @@ class StatsigJNI {
 
   // ------------------------------------------------------------------------------------------------------- [Statsig]
 
+  static native long statsigCreateWithExposureAdapter(
+      String sdkKey, long optionsRef, ExposureAdapter adapter);
+
   public static native long statsigCreate(String sdkKey, long optionsRef);
 
   public static native void statsigRelease(long statsigRef);
 
   public static native void updateStatsigMetadata(String metadata);
 
-  public static native void statsigInitialize(long statsigRef, Runnable callback);
+  public native void statsigInitialize(long statsigRef, Runnable callback);
 
-  public static native void statsigInitializeWithDetails(
+  public native void statsigInitializeWithDetails(
       long statsigRef, CompletableFuture<String> future);
 
-  public static native void statsigShutdown(long statsigRef, Runnable callback);
+  public native void statsigShutdown(long statsigRef, Runnable callback);
 
   // -----------------------------------------------------------------------------------------
   // [Statsig: Feature Gate]
 
-  public static native boolean statsigCheckGate(
+  public native boolean statsigCheckGate(
       long statsigRef, long userRef, String gateName, CheckGateOptions options);
 
-  public static native String statsigGetFeatureGate(
+  public native String statsigGetFeatureGate(
       long statsigRef, long userRef, String gateName, CheckGateOptions options);
 
-  public static native String statsigGetFieldsNeededForGate(long statsigRef, String gateName);
+  public native String statsigGetFieldsNeededForGate(long statsigRef, String gateName);
 
-  public static native void statsigLogGateExposure(long statsigRef, long userRef, String gateName);
+  public native void statsigLogGateExposure(long statsigRef, long userRef, String gateName);
 
-  public static native String statsigGetFeatureGateList(long statsigRef);
+  public native String statsigGetFeatureGateList(long statsigRef);
 
   // -------------------------------------------------------------------------------------------
   // [Statsig: Experiment]
 
-  public static native String statsigGetExperiment(
+  public native String statsigGetExperiment(
       long statsigRef, long userRef, String experimentName, GetExperimentOptions options);
 
-  public static native void statsigLogExperimentExposure(
+  public native void statsigLogExperimentExposure(
       long statsigRef, long userRef, String experimentName);
 
-  public static native String statsigGetFieldsNeededForExperiment(
-      long statsigRef, String experimentName);
+  public native String statsigGetFieldsNeededForExperiment(long statsigRef, String experimentName);
 
-  public static native String statsigGetExperimentList(long statsigRef);
+  public native String statsigGetExperimentList(long statsigRef);
 
-  public static native String statsigGetAutotuneList(long statsigRef);
+  public native String statsigGetAutotuneList(long statsigRef);
 
-  public static native String statsigGetExperimentGroups(long statsigRef, String experimentName);
+  public native String statsigGetExperimentGroups(long statsigRef, String experimentName);
 
   // ----------------------------------------------------------------------------------------
   // [Statsig: DynamicConfig]
 
-  public static native String statsigGetDynamicConfig(
+  public native String statsigGetDynamicConfig(
       long statsigRef, long userRef, String configName, GetDynamicConfigOptions options);
 
-  public static native void statsigLogDynamicConfigExposure(
+  public native void statsigLogDynamicConfigExposure(
       long statsigRef, long userRef, String configName);
 
-  public static native String statsigGetFieldsNeededForDynamicConfig(
-      long statsigRef, String configName);
+  public native String statsigGetFieldsNeededForDynamicConfig(long statsigRef, String configName);
 
-  public static native String statsigGetDynamicConfigList(long statsigRef);
+  public native String statsigGetDynamicConfigList(long statsigRef);
 
-  public static native String statsigGetExperimentByGroupName(
+  public native String statsigGetExperimentByGroupName(
       long statsigRef, String experimentName, String groupName);
 
-  public static native String statsigGetExperimentByGroupIdAdvanced(
+  public native String statsigGetExperimentByGroupIdAdvanced(
       long statsigRef, String experimentName, String groupId);
 
   // ------------------------------------------------------------------------------------------------ [Statsig: Layer]
 
-  public static native String statsigGetLayer(
+  public native String statsigGetLayer(
       long statsigRef, long userRef, String layerName, GetLayerOptions options);
 
-  public static native void statsigManuallyLogLayerParamExposure(
+  public native void statsigManuallyLogLayerParamExposure(
       long statsigRef, long userRef, String layerName, String param);
 
-  public static native String statsigGetFieldsNeededForLayer(long statsigRef, String layerName);
+  public native String statsigGetFieldsNeededForLayer(long statsigRef, String layerName);
 
-  public static native void statsigLogLayerParamExposure(
-      long statsigRef, String layerJson, String param);
+  public native void statsigLogLayerParamExposure(long statsigRef, String layerJson, String param);
 
   // ----------------------------------------------------------------------------------------
   // [Statsig: Event Logging]
 
-  public static native void statsigLogEvent(
+  public native void statsigLogEvent(
       long statsigRef, long userRef, String eventName, String value, Map<String, String> metadata);
 
   public static native void statsigLogEventWithLong(
       long statsigRef, long userRef, String eventName, long value, Map<String, String> metadata);
 
-  public static native void statsigLogEventWithDouble(
+  public native void statsigLogEventWithDouble(
       long statsigRef, long userRef, String eventName, double value, Map<String, String> metadata);
 
-  public static native void statsigFlushEvents(long statsigRef, Runnable callback);
+  public native void statsigFlushEvents(long statsigRef, Runnable callback);
 
   // ------------------------------------------------------------------------------------------
   // [Statsig: Param Store]
 
-  public static native String statsigGetParameterStore(long statsigRef, String parameterStoreName);
+  public native String statsigGetParameterStore(long statsigRef, String parameterStoreName);
 
-  public static native String statsigGetParameterStoreList(long statsigRef);
+  public native String statsigGetParameterStoreList(long statsigRef);
 
-  public static native String statsigGetLayerList(long statsigRef);
+  public native String statsigGetLayerList(long statsigRef);
 
-  public static native String statsigGetParameterNamesFromParameterStore(
+  public native String statsigGetParameterNamesFromParameterStore(
       long statsigRef, long userRef, String parameterStoreName);
 
-  public static native String statsigGetParameterTypesFromParameterStore(
+  public native String statsigGetParameterTypesFromParameterStore(
       long statsigRef, long userRef, String parameterStoreName);
 
-  public static native String statsigGetStringParameterFromParameterStore(
+  public native String statsigGetStringParameterFromParameterStore(
       long statsigRef,
       long userRef,
       String parameterStoreName,
       String parameterName,
       String defaultValue);
 
-  public static native boolean statsigGetBooleanParameterFromParameterStore(
+  public native boolean statsigGetBooleanParameterFromParameterStore(
       long statsigRef,
       long userRef,
       String parameterStoreName,
       String parameterName,
       boolean defaultValue);
 
-  public static native double statsigGetFloatParameterFromParameterStore(
+  public native double statsigGetFloatParameterFromParameterStore(
       long statsigRef,
       long userRef,
       String parameterStoreName,
       String parameterName,
       double defaultValue);
 
-  public static native long statsigGetIntegerParameterFromParameterStore(
+  public native long statsigGetIntegerParameterFromParameterStore(
       long statsigRef,
       long userRef,
       String parameterStoreName,
       String parameterName,
       long defaultValue);
 
-  public static native String statsigGetObjectParameterFromParameterStore(
+  public native String statsigGetObjectParameterFromParameterStore(
       long statsigRef,
       long userRef,
       String parameterStoreName,
       String parameterName,
       String defaultValue);
 
-  public static native String statsigGetArrayParameterFromParameterStore(
+  public native String statsigGetArrayParameterFromParameterStore(
       long statsigRef,
       long userRef,
       String parameterStoreName,
@@ -191,53 +191,50 @@ class StatsigJNI {
   // --------------------------------------------------------------------------------------
   // [Statsig: Local Overrides]
 
-  public static native void statsigOverrideGate(
+  public native void statsigOverrideGate(
       long statsigRef, String gateName, String userId, boolean overrideVal);
 
-  public static native void statsigOverrideDynamicConfig(
+  public native void statsigOverrideDynamicConfig(
       long statsigRef, String configName, String userId, Map<String, Object> overrideVal);
 
-  public static native void statsigOverrideLayer(
+  public native void statsigOverrideLayer(
       long statsigRef, String layerName, String userId, Map<String, Object> overrideVal);
 
-  public static native void statsigOverrideExperiment(
+  public native void statsigOverrideExperiment(
       long statsigRef, String experimentName, String userId, Map<String, Object> overrideVal);
 
-  public static native void statsigOverrideExperimentByGroupName(
+  public native void statsigOverrideExperimentByGroupName(
       long statsigRef, String experimentName, String userId, String groupName);
 
-  public static native void statsigOverrideParameterStore(
+  public native void statsigOverrideParameterStore(
       long statsigRef, String parameterStoreName, String userId, Map<String, Object> overrideVal);
 
-  public static native void statsigRemoveGateOverride(
-      long statsigRef, String gateName, String userId);
+  public native void statsigRemoveGateOverride(long statsigRef, String gateName, String userId);
 
-  public static native void statsigRemoveDynamicConfigOverride(
+  public native void statsigRemoveDynamicConfigOverride(
       long statsigRef, String configName, String userId);
 
-  public static native void statsigRemoveExperimentOverride(
+  public native void statsigRemoveExperimentOverride(
       long statsigRef, String experimentName, String userId);
 
-  public static native void statsigRemoveLayerOverride(
-      long statsigRef, String layerName, String userId);
+  public native void statsigRemoveLayerOverride(long statsigRef, String layerName, String userId);
 
-  public static native void statsigRemoveParameterStoreOverride(
+  public native void statsigRemoveParameterStoreOverride(
       long statsigRef, String parameterStoreName, String userId);
 
-  public static native void statsigRemoveAllOverrides(long statsigRef);
+  public native void statsigRemoveAllOverrides(long statsigRef);
 
   // ------------------------------------------------------------------------------------------------- [Statsig: Misc]
 
-  public static native String statsigGetClientInitResponse(
+  public native String statsigGetClientInitResponse(
       long statsigRef, long userRef, ClientInitResponseOptions options);
 
-  public static native String statsigGetCMABRankedVariants(
-      long statsigRef, long userRef, String cmabName);
+  public native String statsigGetCMABRankedVariants(long statsigRef, long userRef, String cmabName);
 
-  public static native void statsigLogCMABExposure(
+  public native void statsigLogCMABExposure(
       long statsigRef, long userRef, String cmabName, String ruleId);
 
-  public static native void statsigIdentify(long statsigRef, long userRef);
+  public native void statsigIdentify(long statsigRef, long userRef);
 
   // --------------------------------------------------------------------------------------------------- [StatsigUser]
 

@@ -58,8 +58,19 @@ public class Statsig {
     sharedInstance = null;
   }
 
-  private volatile long ref;
+  // Java keeps the receiver through argument evaluation, and JNI roots it until return.
+  // Register cleanup on that receiver so a last use cannot release the handle early.
+  private final StatsigJNI nativeCalls = new StatsigJNI();
+  private final long ref;
   private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
+
+  private static void registerNativeCleanup(StatsigJNI receiver, long nativeRef) {
+    ResourceCleaner.register(
+        receiver,
+        () -> {
+          if (nativeRef != 0) StatsigJNI.statsigRelease(nativeRef);
+        });
+  }
 
   /**
    * Instantiates a new Statsig instance that connects to Statsig Service.
@@ -80,16 +91,13 @@ public class Statsig {
       sdkKey = "";
     }
     StatsigJNI.updateStatsigMetadata(StatsigMetadata.getSerializedCopy());
-    this.ref = StatsigJNI.statsigCreate(sdkKey, options.getRef());
+    this.ref =
+        options.exposureAdapter == null
+            ? StatsigJNI.statsigCreate(sdkKey, options.getRef())
+            : StatsigJNI.statsigCreateWithExposureAdapter(
+                sdkKey, options.getRef(), options.exposureAdapter);
 
-    ResourceCleaner.register(
-        this,
-        () -> {
-          if (ref != 0) {
-            StatsigJNI.statsigRelease(ref);
-            ref = 0;
-          }
-        });
+    registerNativeCleanup(nativeCalls, ref);
   }
 
   /**
@@ -105,16 +113,10 @@ public class Statsig {
     StatsigJNI.updateStatsigMetadata(StatsigMetadata.getSerializedCopy());
     this.ref = StatsigJNI.statsigCreate(sdkKey, 0);
 
-    ResourceCleaner.register(
-        this,
-        () -> {
-          if (ref != 0) {
-            StatsigJNI.statsigRelease(ref);
-            ref = 0;
-          }
-        });
+    registerNativeCleanup(nativeCalls, ref);
   }
 
+  /** Returns a borrowed native handle. The caller must retain this SDK while using it. */
   public long getRef() {
     return ref;
   }
@@ -127,10 +129,16 @@ public class Statsig {
           future.complete(null);
         };
 
-    StatsigJNI.statsigInitialize(ref, callback);
+    nativeCalls.statsigInitialize(ref, callback);
     return future;
   }
 
+  /**
+   * Drains queued events and releases SDK resources. Await the returned future before exiting.
+   * Garbage collection releases native references without flushing pending events.
+   *
+   * @return a future that completes when shutdown finishes
+   */
   public CompletableFuture<Void> shutdown() {
     CompletableFuture<Void> future = new CompletableFuture<>();
     Runnable callback =
@@ -139,7 +147,7 @@ public class Statsig {
           future.complete(null);
         };
 
-    StatsigJNI.statsigShutdown(ref, callback);
+    nativeCalls.statsigShutdown(ref, callback);
     return future;
   }
 
@@ -147,24 +155,24 @@ public class Statsig {
   // ----- Feature Gate ------
   // -------------------------
   public boolean checkGate(StatsigUser user, String gateName) {
-    return StatsigJNI.statsigCheckGate(ref, user.getRef(), gateName, null);
+    return nativeCalls.statsigCheckGate(ref, user.getRef(), gateName, null);
   }
 
   public boolean checkGate(StatsigUser user, String gateName, CheckGateOptions options) {
-    return StatsigJNI.statsigCheckGate(ref, user.getRef(), gateName, options);
+    return nativeCalls.statsigCheckGate(ref, user.getRef(), gateName, options);
   }
 
   public void manuallyLogGateExposure(StatsigUser user, String gateName) {
-    StatsigJNI.statsigLogGateExposure(ref, user.getRef(), gateName);
+    nativeCalls.statsigLogGateExposure(ref, user.getRef(), gateName);
   }
 
   public String[] getFieldsNeededForGate(String gateName) {
-    String resultJSON = StatsigJNI.statsigGetFieldsNeededForGate(ref, gateName);
+    String resultJSON = nativeCalls.statsigGetFieldsNeededForGate(ref, gateName);
     return JSON.parseObject(resultJSON, String[].class);
   }
 
   public List<String> getFeatureGateList() {
-    String resultJSON = StatsigJNI.statsigGetFeatureGateList(ref);
+    String resultJSON = nativeCalls.statsigGetFeatureGateList(ref);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
     }
@@ -172,7 +180,7 @@ public class Statsig {
   }
 
   public FeatureGate getFeatureGate(StatsigUser user, String gateName) {
-    String gateJson = StatsigJNI.statsigGetFeatureGate(ref, user.getRef(), gateName, null);
+    String gateJson = nativeCalls.statsigGetFeatureGate(ref, user.getRef(), gateName, null);
     FeatureGate gate = JSON.parseObject(gateJson, FeatureGate.class);
     if (gate != null) {
       gate.setRawJson(gateJson);
@@ -181,7 +189,7 @@ public class Statsig {
   }
 
   public FeatureGate getFeatureGate(StatsigUser user, String gateName, CheckGateOptions options) {
-    String gateJson = StatsigJNI.statsigGetFeatureGate(ref, user.getRef(), gateName, options);
+    String gateJson = nativeCalls.statsigGetFeatureGate(ref, user.getRef(), gateName, options);
     FeatureGate gate = JSON.parseObject(gateJson, FeatureGate.class);
     if (gate != null) {
       gate.setRawJson(gateJson);
@@ -193,7 +201,7 @@ public class Statsig {
   // ----- Get Experiment ----
   // -------------------------
   public Experiment getExperiment(StatsigUser user, String experimentName) {
-    String experJson = StatsigJNI.statsigGetExperiment(ref, user.getRef(), experimentName, null);
+    String experJson = nativeCalls.statsigGetExperiment(ref, user.getRef(), experimentName, null);
     Experiment experiment = Experiment.fromJson(experJson);
     if (experiment != null) {
       experiment.setRawJson(experJson);
@@ -203,7 +211,8 @@ public class Statsig {
 
   public Experiment getExperiment(
       StatsigUser user, String experimentName, GetExperimentOptions options) {
-    String experJson = StatsigJNI.statsigGetExperiment(ref, user.getRef(), experimentName, options);
+    String experJson =
+        nativeCalls.statsigGetExperiment(ref, user.getRef(), experimentName, options);
     Experiment experiment = Experiment.fromJson(experJson);
     if (experiment != null) {
       experiment.setRawJson(experJson);
@@ -212,16 +221,16 @@ public class Statsig {
   }
 
   public void manuallyLogExperimentExposure(StatsigUser user, String experimentName) {
-    StatsigJNI.statsigLogExperimentExposure(ref, user.getRef(), experimentName);
+    nativeCalls.statsigLogExperimentExposure(ref, user.getRef(), experimentName);
   }
 
   public String[] getFieldsNeededForExperiment(String experimentName) {
-    String resultJSON = StatsigJNI.statsigGetFieldsNeededForExperiment(ref, experimentName);
+    String resultJSON = nativeCalls.statsigGetFieldsNeededForExperiment(ref, experimentName);
     return JSON.parseObject(resultJSON, String[].class);
   }
 
   public List<String> getExperimentList() {
-    String resultJSON = StatsigJNI.statsigGetExperimentList(ref);
+    String resultJSON = nativeCalls.statsigGetExperimentList(ref);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
     }
@@ -229,7 +238,7 @@ public class Statsig {
   }
 
   public List<String> getAutotuneList() {
-    String resultJSON = StatsigJNI.statsigGetAutotuneList(ref);
+    String resultJSON = nativeCalls.statsigGetAutotuneList(ref);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
     }
@@ -249,7 +258,7 @@ public class Statsig {
    * @return the experiment's active state and its groups
    */
   public ExperimentGroupsResult getExperimentGroups(String experimentName) {
-    String resultJSON = StatsigJNI.statsigGetExperimentGroups(ref, experimentName);
+    String resultJSON = nativeCalls.statsigGetExperimentGroups(ref, experimentName);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ExperimentGroupsResult(null, new ArrayList<>());
     }
@@ -257,7 +266,7 @@ public class Statsig {
   }
 
   public Experiment getExperimentByGroupName(String experimentName, String groupName) {
-    String experJson = StatsigJNI.statsigGetExperimentByGroupName(ref, experimentName, groupName);
+    String experJson = nativeCalls.statsigGetExperimentByGroupName(ref, experimentName, groupName);
     Experiment experiment = Experiment.fromJson(experJson);
     if (experiment != null) {
       experiment.setRawJson(experJson);
@@ -267,7 +276,7 @@ public class Statsig {
 
   public Experiment getExperimentByGroupIdAdvanced(String experimentName, String groupId) {
     String experJson =
-        StatsigJNI.statsigGetExperimentByGroupIdAdvanced(ref, experimentName, groupId);
+        nativeCalls.statsigGetExperimentByGroupIdAdvanced(ref, experimentName, groupId);
     Experiment experiment = Experiment.fromJson(experJson);
     if (experiment != null) {
       experiment.setRawJson(experJson);
@@ -280,7 +289,7 @@ public class Statsig {
   // -------------------------
 
   public DynamicConfig getDynamicConfig(StatsigUser user, String configName) {
-    String configJson = StatsigJNI.statsigGetDynamicConfig(ref, user.getRef(), configName, null);
+    String configJson = nativeCalls.statsigGetDynamicConfig(ref, user.getRef(), configName, null);
     DynamicConfig config = JSON.parseObject(configJson, DynamicConfig.class);
     if (config != null) {
       config.setRawJson(configJson);
@@ -290,7 +299,8 @@ public class Statsig {
 
   public DynamicConfig getDynamicConfig(
       StatsigUser user, String configName, GetDynamicConfigOptions options) {
-    String configJson = StatsigJNI.statsigGetDynamicConfig(ref, user.getRef(), configName, options);
+    String configJson =
+        nativeCalls.statsigGetDynamicConfig(ref, user.getRef(), configName, options);
     DynamicConfig config = JSON.parseObject(configJson, DynamicConfig.class);
     if (config != null) {
       config.setRawJson(configJson);
@@ -299,16 +309,16 @@ public class Statsig {
   }
 
   public void manuallyLogDynamicConfigExposure(StatsigUser user, String configName) {
-    StatsigJNI.statsigLogDynamicConfigExposure(ref, user.getRef(), configName);
+    nativeCalls.statsigLogDynamicConfigExposure(ref, user.getRef(), configName);
   }
 
   public String[] getFieldsNeededForDynamicConfig(String configName) {
-    String resultJSON = StatsigJNI.statsigGetFieldsNeededForDynamicConfig(ref, configName);
+    String resultJSON = nativeCalls.statsigGetFieldsNeededForDynamicConfig(ref, configName);
     return JSON.parseObject(resultJSON, String[].class);
   }
 
   public List<String> getDynamicConfigList() {
-    String resultJSON = StatsigJNI.statsigGetDynamicConfigList(ref);
+    String resultJSON = nativeCalls.statsigGetDynamicConfigList(ref);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
     }
@@ -320,7 +330,7 @@ public class Statsig {
   // -------------------------
 
   public Layer getLayer(StatsigUser user, String layerName) {
-    String layerJson = StatsigJNI.statsigGetLayer(ref, user.getRef(), layerName, null);
+    String layerJson = nativeCalls.statsigGetLayer(ref, user.getRef(), layerName, null);
     Layer layer = JSON.parseObject(layerJson, Layer.class);
     if (layer != null) {
       // Set the Statsig reference in the Layer instance
@@ -331,7 +341,7 @@ public class Statsig {
   }
 
   public Layer getLayer(StatsigUser user, String layerName, GetLayerOptions options) {
-    String layerJson = StatsigJNI.statsigGetLayer(ref, user.getRef(), layerName, options);
+    String layerJson = nativeCalls.statsigGetLayer(ref, user.getRef(), layerName, options);
     Layer layer = JSON.parseObject(layerJson, Layer.class);
     if (layer != null) {
       // Set the Statsig reference in the Layer instance
@@ -343,31 +353,31 @@ public class Statsig {
   }
 
   public void manuallyLogLayerParamExposure(StatsigUser user, String layerName, String param) {
-    StatsigJNI.statsigManuallyLogLayerParamExposure(ref, user.getRef(), layerName, param);
+    nativeCalls.statsigManuallyLogLayerParamExposure(ref, user.getRef(), layerName, param);
   }
 
   public String[] getFieldsNeededForLayer(String layerName) {
-    String resultJSON = StatsigJNI.statsigGetFieldsNeededForLayer(ref, layerName);
+    String resultJSON = nativeCalls.statsigGetFieldsNeededForLayer(ref, layerName);
     return JSON.parseObject(resultJSON, String[].class);
   }
 
   public CompletableFuture<InitializeDetails> initializeWithDetails() {
     CompletableFuture<String> future = new CompletableFuture<>();
 
-    StatsigJNI.statsigInitializeWithDetails(ref, future);
+    nativeCalls.statsigInitializeWithDetails(ref, future);
 
     return future.thenApply(json -> JSON.parseObject(json, InitializeDetails.class));
   }
 
   public CMABRankedVariant[] getCMABRankedVariants(StatsigUser user, String cmabName) {
-    String cmabJson = StatsigJNI.statsigGetCMABRankedVariants(ref, user.getRef(), cmabName);
+    String cmabJson = nativeCalls.statsigGetCMABRankedVariants(ref, user.getRef(), cmabName);
     CMABRankedVariant[] result = JSON.parseObject(cmabJson, CMABRankedVariant[].class);
 
     return result != null ? result : new CMABRankedVariant[0];
   }
 
   public void logCMABExposure(StatsigUser user, String cmabName, String ruleId) {
-    StatsigJNI.statsigLogCMABExposure(ref, user.getRef(), cmabName, ruleId);
+    nativeCalls.statsigLogCMABExposure(ref, user.getRef(), cmabName, ruleId);
   }
 
   // -------------------------
@@ -375,7 +385,7 @@ public class Statsig {
   // -------------------------
 
   public ParameterStore getParameterStore(StatsigUser user, String parameterStoreName) {
-    String storeJson = StatsigJNI.statsigGetParameterStore(ref, parameterStoreName);
+    String storeJson = nativeCalls.statsigGetParameterStore(ref, parameterStoreName);
     ParameterStore store = JSON.parseObject(storeJson, ParameterStore.class);
     if (store != null) {
       // Set the Statsig reference in the Layer instance
@@ -386,7 +396,7 @@ public class Statsig {
   }
 
   public List<String> getParameterStoreList() {
-    String resultJSON = StatsigJNI.statsigGetParameterStoreList(ref);
+    String resultJSON = nativeCalls.statsigGetParameterStoreList(ref);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
     }
@@ -394,7 +404,7 @@ public class Statsig {
   }
 
   public List<String> getLayerList() {
-    String resultJSON = StatsigJNI.statsigGetLayerList(ref);
+    String resultJSON = nativeCalls.statsigGetLayerList(ref);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
     }
@@ -404,7 +414,7 @@ public class Statsig {
   public List<String> getParameterNamesFromParameterStore(
       StatsigUser user, String parameterStoreName) {
     String resultJSON =
-        StatsigJNI.statsigGetParameterNamesFromParameterStore(
+        nativeCalls.statsigGetParameterNamesFromParameterStore(
             ref, user.getRef(), parameterStoreName);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new ArrayList<>();
@@ -420,7 +430,7 @@ public class Statsig {
   public Map<String, String> getParameterTypesFromParameterStore(
       StatsigUser user, String parameterStoreName) {
     String resultJSON =
-        StatsigJNI.statsigGetParameterTypesFromParameterStore(
+        nativeCalls.statsigGetParameterTypesFromParameterStore(
             ref, user.getRef(), parameterStoreName);
     if (resultJSON == null || resultJSON.isEmpty()) {
       return new LinkedHashMap<>();
@@ -436,32 +446,32 @@ public class Statsig {
 
   public String getStringFromParameterStore(
       StatsigUser user, String parameterStoreName, String parameterName, String defaultValue) {
-    return StatsigJNI.statsigGetStringParameterFromParameterStore(
+    return nativeCalls.statsigGetStringParameterFromParameterStore(
         ref, user.getRef(), parameterStoreName, parameterName, defaultValue);
   }
 
   public boolean getBooleanFromParameterStore(
       StatsigUser user, String parameterStoreName, String parameterName, boolean defaultValue) {
-    return StatsigJNI.statsigGetBooleanParameterFromParameterStore(
+    return nativeCalls.statsigGetBooleanParameterFromParameterStore(
         ref, user.getRef(), parameterStoreName, parameterName, defaultValue);
   }
 
   public double getDoubleFromParameterStore(
       StatsigUser user, String parameterStoreName, String parameterName, double defaultValue) {
-    return StatsigJNI.statsigGetFloatParameterFromParameterStore(
+    return nativeCalls.statsigGetFloatParameterFromParameterStore(
         ref, user.getRef(), parameterStoreName, parameterName, defaultValue);
   }
 
   public long getLongFromParameterStore(
       StatsigUser user, String parameterStoreName, String parameterName, long defaultValue) {
-    return StatsigJNI.statsigGetIntegerParameterFromParameterStore(
+    return nativeCalls.statsigGetIntegerParameterFromParameterStore(
         ref, user.getRef(), parameterStoreName, parameterName, defaultValue);
   }
 
   public int getIntFromParameterStore(
       StatsigUser user, String parameterStoreName, String parameterName, int defaultValue) {
     return (int)
-        StatsigJNI.statsigGetIntegerParameterFromParameterStore(
+        nativeCalls.statsigGetIntegerParameterFromParameterStore(
             ref, user.getRef(), parameterStoreName, parameterName, defaultValue);
   }
 
@@ -473,7 +483,7 @@ public class Statsig {
     String defaultValueJSON = JSON.toJSONString(defaultValue);
 
     String result =
-        StatsigJNI.statsigGetObjectParameterFromParameterStore(
+        nativeCalls.statsigGetObjectParameterFromParameterStore(
             ref, user.getRef(), parameterStoreName, parameterName, defaultValueJSON);
 
     if (result == null) {
@@ -493,7 +503,7 @@ public class Statsig {
     String defaultValueJSON = JSON.toJSONString(defaultValue);
 
     String result =
-        StatsigJNI.statsigGetArrayParameterFromParameterStore(
+        nativeCalls.statsigGetArrayParameterFromParameterStore(
             ref, user.getRef(), parameterStoreName, parameterName, defaultValueJSON);
 
     Object[] array = JSON.parseObject(result, Object[].class);
@@ -501,25 +511,25 @@ public class Statsig {
   }
 
   public void logEvent(StatsigUser user, String eventName) {
-    StatsigJNI.statsigLogEvent(ref, user.getRef(), eventName, null, null);
+    nativeCalls.statsigLogEvent(ref, user.getRef(), eventName, null, null);
   }
 
   public void logEvent(
       StatsigUser user, String eventName, String value, Map<String, String> metadata) {
-    StatsigJNI.statsigLogEvent(ref, user.getRef(), eventName, value, metadata);
+    nativeCalls.statsigLogEvent(ref, user.getRef(), eventName, value, metadata);
   }
 
   public void logEvent(StatsigUser user, String eventName, String value) {
-    StatsigJNI.statsigLogEvent(ref, user.getRef(), eventName, value, null);
+    nativeCalls.statsigLogEvent(ref, user.getRef(), eventName, value, null);
   }
 
   public void logEvent(
       StatsigUser user, String eventName, double value, Map<String, String> metadata) {
-    StatsigJNI.statsigLogEventWithDouble(ref, user.getRef(), eventName, value, metadata);
+    nativeCalls.statsigLogEventWithDouble(ref, user.getRef(), eventName, value, metadata);
   }
 
   public void logEvent(StatsigUser user, String eventName, double value) {
-    StatsigJNI.statsigLogEventWithDouble(ref, user.getRef(), eventName, value, null);
+    nativeCalls.statsigLogEventWithDouble(ref, user.getRef(), eventName, value, null);
   }
 
   public CompletableFuture<Void> flushEvents() {
@@ -529,17 +539,17 @@ public class Statsig {
           future.complete(null);
         };
 
-    StatsigJNI.statsigFlushEvents(ref, callback);
+    nativeCalls.statsigFlushEvents(ref, callback);
     return future;
   }
 
   public String getClientInitializeResponse(StatsigUser user) {
     // if no gcir option passed in, will default to djb2
-    return StatsigJNI.statsigGetClientInitResponse(ref, user.getRef(), null);
+    return nativeCalls.statsigGetClientInitResponse(ref, user.getRef(), null);
   }
 
   public String getClientInitializeResponse(StatsigUser user, ClientInitResponseOptions options) {
-    return StatsigJNI.statsigGetClientInitResponse(ref, user.getRef(), options);
+    return nativeCalls.statsigGetClientInitResponse(ref, user.getRef(), options);
   }
 
   /**
@@ -549,7 +559,7 @@ public class Statsig {
    * @param gateValue The value to override the gate with
    */
   public void overrideGate(String gateName, boolean gateValue) {
-    StatsigJNI.statsigOverrideGate(ref, gateName, null, gateValue);
+    nativeCalls.statsigOverrideGate(ref, gateName, null, gateValue);
   }
 
   /**
@@ -560,7 +570,7 @@ public class Statsig {
    * @param gateValue The value to override the gate with
    */
   public void overrideGate(String gateName, boolean gateValue, String userId) {
-    StatsigJNI.statsigOverrideGate(ref, gateName, userId, gateValue);
+    nativeCalls.statsigOverrideGate(ref, gateName, userId, gateValue);
   }
 
   /**
@@ -570,7 +580,7 @@ public class Statsig {
    * @param experimentValue The value to override the experiment with
    */
   public void overrideExperiment(String experimentName, Map<String, Object> experimentValue) {
-    StatsigJNI.statsigOverrideExperiment(ref, experimentName, null, experimentValue);
+    nativeCalls.statsigOverrideExperiment(ref, experimentName, null, experimentValue);
   }
 
   /**
@@ -582,7 +592,7 @@ public class Statsig {
    */
   public void overrideExperiment(
       String experimentName, Map<String, Object> experimentValue, String userId) {
-    StatsigJNI.statsigOverrideExperiment(ref, experimentName, userId, experimentValue);
+    nativeCalls.statsigOverrideExperiment(ref, experimentName, userId, experimentValue);
   }
 
   /**
@@ -593,7 +603,7 @@ public class Statsig {
    */
   public void overrideDynamicConfig(
       String dynamicConfigName, Map<String, Object> dynamicConfigValue) {
-    StatsigJNI.statsigOverrideDynamicConfig(ref, dynamicConfigName, null, dynamicConfigValue);
+    nativeCalls.statsigOverrideDynamicConfig(ref, dynamicConfigName, null, dynamicConfigValue);
   }
 
   /**
@@ -605,7 +615,7 @@ public class Statsig {
    */
   public void overrideDynamicConfig(
       String dynamicConfigName, Map<String, Object> dynamicConfigValue, String userId) {
-    StatsigJNI.statsigOverrideDynamicConfig(ref, dynamicConfigName, userId, dynamicConfigValue);
+    nativeCalls.statsigOverrideDynamicConfig(ref, dynamicConfigName, userId, dynamicConfigValue);
   }
 
   /**
@@ -615,7 +625,7 @@ public class Statsig {
    * @param layerValue The value to override the layer with
    */
   public void overrideLayer(String layerName, Map<String, Object> layerValue) {
-    StatsigJNI.statsigOverrideLayer(ref, layerName, null, layerValue);
+    nativeCalls.statsigOverrideLayer(ref, layerName, null, layerValue);
   }
 
   /**
@@ -626,7 +636,7 @@ public class Statsig {
    * @param layerValue The value to override the layer with
    */
   public void overrideLayer(String layerName, Map<String, Object> layerValue, String userId) {
-    StatsigJNI.statsigOverrideLayer(ref, layerName, userId, layerValue);
+    nativeCalls.statsigOverrideLayer(ref, layerName, userId, layerValue);
   }
 
   /**
@@ -636,7 +646,7 @@ public class Statsig {
    * @param groupName The group name to override the experiment with
    */
   public void overrideExperimentByGroupName(String experimentName, String groupName) {
-    StatsigJNI.statsigOverrideExperimentByGroupName(ref, experimentName, null, groupName);
+    nativeCalls.statsigOverrideExperimentByGroupName(ref, experimentName, null, groupName);
   }
 
   /**
@@ -648,7 +658,7 @@ public class Statsig {
    */
   public void overrideExperimentByGroupName(
       String experimentName, String groupName, String userId) {
-    StatsigJNI.statsigOverrideExperimentByGroupName(ref, experimentName, userId, groupName);
+    nativeCalls.statsigOverrideExperimentByGroupName(ref, experimentName, userId, groupName);
   }
 
   /**
@@ -659,7 +669,7 @@ public class Statsig {
    */
   public void overrideParameterStore(
       String parameterStoreName, Map<String, Object> parameterStoreValue) {
-    StatsigJNI.statsigOverrideParameterStore(ref, parameterStoreName, null, parameterStoreValue);
+    nativeCalls.statsigOverrideParameterStore(ref, parameterStoreName, null, parameterStoreValue);
   }
 
   /**
@@ -671,7 +681,7 @@ public class Statsig {
    */
   public void overrideParameterStore(
       String parameterStoreName, Map<String, Object> parameterStoreValue, String userId) {
-    StatsigJNI.statsigOverrideParameterStore(ref, parameterStoreName, userId, parameterStoreValue);
+    nativeCalls.statsigOverrideParameterStore(ref, parameterStoreName, userId, parameterStoreValue);
   }
 
   /**
@@ -680,7 +690,7 @@ public class Statsig {
    * @param gateName The name of the gate to remove overrides for
    */
   public void removeGateOverride(String gateName) {
-    StatsigJNI.statsigRemoveGateOverride(ref, gateName, null);
+    nativeCalls.statsigRemoveGateOverride(ref, gateName, null);
   }
 
   /**
@@ -690,7 +700,7 @@ public class Statsig {
    * @param userId The ID to remove overrides for
    */
   public void removeGateOverride(String gateName, String userId) {
-    StatsigJNI.statsigRemoveGateOverride(ref, gateName, userId);
+    nativeCalls.statsigRemoveGateOverride(ref, gateName, userId);
   }
 
   /**
@@ -699,7 +709,7 @@ public class Statsig {
    * @param configName The name of the dynamic config to remove overrides for
    */
   public void removeDynamicConfigOverride(String configName) {
-    StatsigJNI.statsigRemoveDynamicConfigOverride(ref, configName, null);
+    nativeCalls.statsigRemoveDynamicConfigOverride(ref, configName, null);
   }
 
   /**
@@ -709,7 +719,7 @@ public class Statsig {
    * @param userId The ID to remove overrides for
    */
   public void removeDynamicConfigOverride(String configName, String userId) {
-    StatsigJNI.statsigRemoveDynamicConfigOverride(ref, configName, userId);
+    nativeCalls.statsigRemoveDynamicConfigOverride(ref, configName, userId);
   }
 
   /**
@@ -718,7 +728,7 @@ public class Statsig {
    * @param experimentName The name of the experiment to remove overrides for
    */
   public void removeExperimentOverride(String experimentName) {
-    StatsigJNI.statsigRemoveExperimentOverride(ref, experimentName, null);
+    nativeCalls.statsigRemoveExperimentOverride(ref, experimentName, null);
   }
 
   /**
@@ -728,7 +738,7 @@ public class Statsig {
    * @param userId The ID to remove overrides for
    */
   public void removeExperimentOverride(String experimentName, String userId) {
-    StatsigJNI.statsigRemoveExperimentOverride(ref, experimentName, userId);
+    nativeCalls.statsigRemoveExperimentOverride(ref, experimentName, userId);
   }
 
   /**
@@ -737,7 +747,7 @@ public class Statsig {
    * @param layerName The name of the layer to remove overrides for
    */
   public void removeLayerOverride(String layerName) {
-    StatsigJNI.statsigRemoveLayerOverride(ref, layerName, null);
+    nativeCalls.statsigRemoveLayerOverride(ref, layerName, null);
   }
 
   /**
@@ -747,7 +757,7 @@ public class Statsig {
    * @param userId The ID to remove overrides for
    */
   public void removeLayerOverride(String layerName, String userId) {
-    StatsigJNI.statsigRemoveLayerOverride(ref, layerName, userId);
+    nativeCalls.statsigRemoveLayerOverride(ref, layerName, userId);
   }
 
   /**
@@ -756,7 +766,7 @@ public class Statsig {
    * @param parameterStoreName The name of the parameter store to remove overrides for
    */
   public void removeParameterStoreOverride(String parameterStoreName) {
-    StatsigJNI.statsigRemoveParameterStoreOverride(ref, parameterStoreName, null);
+    nativeCalls.statsigRemoveParameterStoreOverride(ref, parameterStoreName, null);
   }
 
   /**
@@ -766,21 +776,21 @@ public class Statsig {
    * @param userId The ID to remove overrides for
    */
   public void removeParameterStoreOverride(String parameterStoreName, String userId) {
-    StatsigJNI.statsigRemoveParameterStoreOverride(ref, parameterStoreName, userId);
+    nativeCalls.statsigRemoveParameterStoreOverride(ref, parameterStoreName, userId);
   }
 
   /** Removes all overrides for all gates, dynamic configs, experiments, and layers. */
   public void removeAllOverrides() {
-    StatsigJNI.statsigRemoveAllOverrides(ref);
+    nativeCalls.statsigRemoveAllOverrides(ref);
   }
 
   public void identify(StatsigUser user) {
-    StatsigJNI.statsigIdentify(ref, user.getRef());
+    nativeCalls.statsigIdentify(ref, user.getRef());
   }
 
   /** Private function to log a layer param exposure. */
   void logLayerParamExposure(String layerJson, String param) {
-    StatsigJNI.statsigLogLayerParamExposure(ref, layerJson, param);
+    nativeCalls.statsigLogLayerParamExposure(ref, layerJson, param);
   }
 
   private static Statsig createErrorStatsigInstance() {
