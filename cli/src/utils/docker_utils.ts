@@ -76,6 +76,21 @@ export function getDockerImageTag(os: OS, arch: Arch): string {
   return `statsig/server-core-${os}-${name}`;
 }
 
+export function getDockerPackageBuildImage(
+  os: OS,
+  arch: Arch,
+  usePreparedImage: boolean,
+): string {
+  if (isLinux(os) && usePreparedImage && process.env.GITHUB_ACTIONS === 'true') {
+    const imageId = process.env.STATSIG_CI_COMPILER_IMAGE_ID;
+    if (!imageId || imageId.length !== 71 || !/^sha256:[0-9a-f]{64}$/.test(imageId)) {
+      throw new Error('Missing or invalid verified CI compiler image ID');
+    }
+    return imageId;
+  }
+  return getDockerImageTag(os, arch);
+}
+
 export function getArchInfo(arch: Arch): ArchInfo {
   if (arch === 'amd64' || arch === 'x86_64' || arch === 'x64') {
     return {

@@ -1,6 +1,6 @@
 import {
   getArchInfo,
-  getDockerImageTag,
+  getDockerPackageBuildImage,
   isLinux,
 } from '@/utils/docker_utils.js';
 import { BASE_DIR, getRootedPath } from '@/utils/file_utils.js';
@@ -13,7 +13,11 @@ export function buildNode(options: BuilderOptions) {
   Log.title(`Building statsig-node`);
 
   const { docker } = getArchInfo(options.arch);
-  const tag = getDockerImageTag(options.os, options.arch);
+  const tag = getDockerPackageBuildImage(
+    options.os,
+    options.arch,
+    options.docker && options.skipDockerBuild,
+  );
   const nodeDir = getRootedPath('statsig-node');
 
   const outDirPath = options.outDir ?? './build';
@@ -51,6 +55,7 @@ export function buildNode(options: BuilderOptions) {
 
   const dockerCommand = [
     'docker run --rm',
+    options.skipDockerBuild && process.env.GITHUB_ACTIONS === 'true' ? '--pull=never' : '',
     `--platform ${docker}`,
     `-v "${BASE_DIR}":/app`,
     `-v "/tmp:/tmp"`,

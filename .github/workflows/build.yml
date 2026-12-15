@@ -47,6 +47,8 @@ jobs:
 
   build:
     needs: plan
+    permissions:
+      contents: read
 
     strategy:
       fail-fast: false
@@ -61,7 +63,15 @@ jobs:
           - elixir
           - cpp
 
-    timeout-minutes: 25
+    # Allow time for a private job to build a missing compiler image before packaging.
+    timeout-minutes: >-
+      ${{ github.repository == 'statsig-io/private-statsig-server-core' &&
+          github.event.repository.private == true &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+          contains(matrix.config.target, 'linux') &&
+          (matrix.package == 'node' || matrix.package == 'python') &&
+          45 || 25 }}
     runs-on: ${{ (contains(fromJson('["java", "dotnet", "ffi", "cpp"]'), matrix.package) && contains(matrix.config.target, 'linux')) && 'ubuntu-latest' || matrix.config.runner }}
 
     steps:
@@ -90,6 +100,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           submodules: recursive
 
       - name: "[Statsig Hosted Windows ARM64 Only] Set up Node.js"
@@ -179,20 +190,24 @@ jobs:
           pip3 install maturin types-requests ${{ format('{0}', matrix.config.py_deps_suffix) }}
           rustup target add ${{ matrix.config.target }}
 
-      - name: "[Linux Only] Build Docker Image"
-        if: ${{ runner.os == 'Linux' }}
+      - name: Prepare Linux Compiler Image
+        if: ${{ runner.os == 'Linux' && (matrix.package == 'node' || matrix.package == 'python') }}
+        id: compiler_image
         uses: ./.github/actions/build-server-core-docker-image
+        timeout-minutes: 25
+        env:
+          GH_APP_PRIVATE_KEY: ''
+          OPENSSL_PRIVATE_KEY: ''
         with:
-          dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
-          dockerhub_password: ${{ secrets.DOCKERHUB_TOKEN }}
-          gh_token: ${{ secrets.KONG_FINE_GRAINED_REPO_PAT }}
-          dockerfile_path: cli/src/docker/Dockerfile.${{ matrix.config.os }}
-          docker_image_tag: statsig/server-core-${{ matrix.config.os }}-${{ matrix.config.arch }}
-          platform: linux/${{ matrix.config.docker_arch }}
+          distro: ${{ matrix.config.os }}
+          arch: ${{ matrix.config.arch }}
 
       - name: Build Package
         shell: bash
         id: build_package
+        timeout-minutes: 25
+        env:
+          STATSIG_CI_COMPILER_IMAGE_ID: ${{ steps.compiler_image.outputs.image_id }}
         run: |
           ./tore build ${{ matrix.package }} \
             --os ${{ matrix.config.os }} \
@@ -202,6 +217,17 @@ jobs:
             --skip-docker-build \
             --release \
             --sign
+
+      - name: Remove temporary private compiler tag
+        if: ${{ always() && github.repository == 'statsig-io/private-statsig-server-core' && github.event.repository.private == true && steps.compiler_image.outputs.bootstrap_tag != '' }}
+        shell: bash
+        env:
+          BOOTSTRAP_TAG: ${{ steps.compiler_image.outputs.bootstrap_tag }}
+        run: |
+          [[ "$BOOTSTRAP_TAG" =~ ^statsig/server-core-(alpine|centos7)-(x86_64|aarch64):bootstrap-[A-Za-z0-9_.-]+$ ]]
+          if docker image inspect "$BOOTSTRAP_TAG" >/dev/null 2>&1; then
+            docker image rm -- "$BOOTSTRAP_TAG"
+          fi
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

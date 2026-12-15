@@ -44,7 +44,7 @@ use crate::output_logger::{initialize_output_logger, shutdown_output_logger};
 use crate::persistent_storage::persistent_values_manager::{
     PersistentValuesManager, StickyRuleFilter,
 };
-use crate::sdk_diagnostics::api_call_diagnostics::ApiCallDiagnostics;
+use crate::sdk_diagnostics::api_call_diagnostics::{ApiCallDiagnostics, InternalCallScope};
 use crate::sdk_diagnostics::diagnostics::{ContextType, Diagnostics};
 use crate::sdk_diagnostics::marker::{ActionType, KeyType, Marker};
 use crate::sdk_event_emitter::SdkEventEmitter;
@@ -746,6 +746,9 @@ struct ApiCallMarker {
     key: KeyType,
     config_name: String,
     marker_id: String,
+    // calls made while this one is open (e.g. the store lookup inside a
+    // parameter getter) are part of it, not separate API calls
+    _nested: InternalCallScope,
 }
 
 impl Statsig {
@@ -767,14 +770,28 @@ impl Statsig {
         }
     }
 
+    /// Calls this instance makes until the scope is dropped are part of the
+    /// current call (e.g. a parameter read's gate check) and aren't recorded.
+    pub(crate) fn enter_internal_api_call(&self) -> InternalCallScope {
+        self.api_call_diagnostics.enter_internal_call()
+    }
+
     /// Adds an api_call start marker if this call falls in a sampled window.
     /// Unsampled calls (nearly all of them) cost one atomic load.
     fn start_api_call(&self, key: KeyType, config_name: &str) -> Option<ApiCallMarker> {
         let marker_id = self.api_call_diagnostics.try_record_call()?;
+        // After a fork or runtime reset, the diagnostics listener resubscribes
+        // asynchronously during the restart. A start marker sent before then is
+        // dropped and its end marker arrives alone, so leave the call unrecorded.
+        if !self.background_tasks_running() {
+            self.ensure_background_tasks_running();
+            return None;
+        }
         let call = ApiCallMarker {
             key,
             config_name: config_name.to_string(),
             marker_id,
+            _nested: self.api_call_diagnostics.enter_internal_call(),
         };
         self.ops_stats
             .add_marker(call.marker(ActionType::Start), ContextType::ApiCall);
@@ -827,6 +844,7 @@ impl Statsig {
     ) {
         self.ensure_background_tasks_running();
 
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
 
         self.event_logger.enqueue(EnqueuePassthroughOp {
@@ -837,6 +855,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn log_event_with_number(
@@ -846,6 +865,7 @@ impl Statsig {
         value: Option<f64>,
         metadata: Option<HashMap<String, String>>,
     ) {
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
         self.event_logger.enqueue(EnqueuePassthroughOp {
             event: StatsigEventInternal::new_custom_event(
@@ -855,6 +875,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn log_event_with_typed_metadata(
@@ -864,6 +885,7 @@ impl Statsig {
         value: Option<String>,
         metadata: Option<HashMap<String, Value>>,
     ) {
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
 
         self.event_logger.enqueue(EnqueuePassthroughOp {
@@ -874,6 +896,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn log_event_with_number_and_typed_metadata(
@@ -883,6 +906,7 @@ impl Statsig {
         value: Option<f64>,
         metadata: Option<HashMap<String, Value>>,
     ) {
+        let api_call = self.start_api_call(KeyType::LogEvent, event_name);
         let user_internal = self.internalize_user(user);
 
         self.event_logger.enqueue(EnqueuePassthroughOp {
@@ -893,6 +917,7 @@ impl Statsig {
                 metadata,
             ),
         });
+        self.end_api_call(api_call, None);
     }
 
     pub fn forward_log_line_event(
@@ -1073,15 +1098,24 @@ impl Statsig {
         fallback: Option<T>,
         options: Option<ParameterStoreEvaluationOptions>,
     ) -> Option<T> {
+        let api_call = self.start_api_call(KeyType::GetParameterStore, parameter_store_name);
         let store = self.get_parameter_store_with_user_and_options(
             Some(user),
             parameter_store_name,
             options.unwrap_or_default(),
         );
-        match fallback {
-            Some(fallback) => Some(store.get(user, parameter_name, fallback)),
-            None => store.get_opt(user, parameter_name),
-        }
+        let (value, backing_details) = store.get_opt_with_details(user, parameter_name);
+        let value = match fallback {
+            Some(fallback) => Some(value.unwrap_or(fallback)),
+            None => value,
+        };
+        // the backing evaluation explains a fallback (e.g. a missing config)
+        // that the store's own details would report as Recognized
+        self.end_api_call(
+            api_call,
+            Some(backing_details.as_ref().unwrap_or(&store.details)),
+        );
+        value
     }
 
     #[must_use]
@@ -1126,6 +1160,22 @@ impl Statsig {
     }
 
     fn get_parameter_store_with_user_and_options(
+        &self,
+        user: Option<&StatsigUser>,
+        parameter_store_name: &str,
+        options: ParameterStoreEvaluationOptions,
+    ) -> ParameterStore<'_> {
+        let api_call = self.start_api_call(KeyType::GetParameterStore, parameter_store_name);
+        let store = self.get_parameter_store_with_user_and_options_impl(
+            user,
+            parameter_store_name,
+            options,
+        );
+        self.end_api_call(api_call, Some(&store.details));
+        store
+    }
+
+    fn get_parameter_store_with_user_and_options_impl(
         &self,
         user: Option<&StatsigUser>,
         parameter_store_name: &str,
@@ -1276,6 +1326,7 @@ impl Statsig {
         // event-logger, and queue ownership before touching their state or the
         // inherited spec-store lock.
         let user_internal = self.internalize_user(user);
+        let api_call = self.start_api_call(KeyType::GetCmabRankedGroups, cmab_name);
         self.event_logger.increment_non_exposure_checks(cmab_name);
 
         let data = read_lock_or_else!(self.spec_store.data, {
@@ -1286,6 +1337,7 @@ impl Statsig {
                     "Failed to acquire read lock for spec store data".to_string()
                 )
             );
+            self.end_api_call_with_success(api_call, false);
             return vec![];
         });
         let mut context = self.create_standard_eval_context(
@@ -1295,7 +1347,10 @@ impl Statsig {
             self.override_adapter.as_ref(),
             true,
         );
-        get_cmab_ranked_list(&mut context, cmab_name)
+        let ranked_groups = get_cmab_ranked_list(&mut context, cmab_name);
+        // the ranked list comes without evaluation details
+        self.end_api_call_with_success(api_call, true);
+        ranked_groups
     }
 
     pub fn log_cmab_exposure_for_group(
@@ -1305,8 +1360,12 @@ impl Statsig {
         group_id: String,
     ) {
         let user_internal = self.internalize_user(user);
+        let api_call = self.start_api_call(KeyType::LogCmabExposure, cmab_name);
 
         let mut experiment = self.get_experiment_impl(&user_internal, cmab_name, None);
+        // like check_gate, the call ends after the evaluation and before the
+        // exposure is enqueued, so its duration excludes queueing the exposure
+        self.end_api_call(api_call, Some(&experiment.details));
         experiment.rule_id = group_id;
 
         self.event_logger.enqueue(EnqueueExperimentExpoOp {
@@ -1423,33 +1482,37 @@ impl Statsig {
 
 impl Statsig {
     pub fn get_feature_gate_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("feature_gates", "feature_gate")
+        self.get_entity_list("feature_gate", "feature_gates", "feature_gate")
     }
 
     pub fn get_dynamic_config_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("dynamic_configs", "dynamic_config")
+        self.get_entity_list("dynamic_config", "dynamic_configs", "dynamic_config")
     }
 
     pub fn get_experiment_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("dynamic_configs", "experiment")
+        self.get_entity_list("experiment", "dynamic_configs", "experiment")
     }
 
     pub fn get_autotune_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("dynamic_configs", "autotune")
+        self.get_entity_list("autotune", "dynamic_configs", "autotune")
     }
 
     pub fn get_parameter_store_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("param_stores", "*")
+        self.get_entity_list("parameter_store", "param_stores", "*")
     }
 
     pub fn get_layer_list(&self) -> Vec<String> {
-        self.spec_store
-            .unperformant_keys_entity_filter("layer_configs", "*")
+        self.get_entity_list("layer", "layer_configs", "*")
+    }
+
+    /// `entity_type` is the api_call configName; the rest select spec store keys.
+    fn get_entity_list(&self, entity_type: &str, top_level_key: &str, entity: &str) -> Vec<String> {
+        let api_call = self.start_api_call(KeyType::GetEntityList, entity_type);
+        let names = self
+            .spec_store
+            .unperformant_keys_entity_filter(top_level_key, entity);
+        self.end_api_call(api_call, None);
+        names
     }
 
     pub fn __get_parsed_user_agent_value(
@@ -1468,6 +1531,13 @@ impl Statsig {
     /// The common path returns after atomic state checks.
     fn ensure_background_tasks_running(&self) {
         self.restart_background_tasks(false, None);
+    }
+
+    /// Whether this instance's background tasks, including its ops stats
+    /// listeners, have finished starting in the current process and runtime.
+    fn background_tasks_running(&self) -> bool {
+        self.background_tasks_started_pid.load(Ordering::SeqCst) == current_pid()
+            && self.background_tasks_started_epoch.load(Ordering::SeqCst) == current_runtime_epoch()
     }
 
     /// Restores this instance's background loops after a process fork and
@@ -1782,11 +1852,13 @@ impl Statsig {
     }
 
     pub fn manually_log_gate_exposure(&self, user: &StatsigUser, gate_name: &str) {
+        let api_call = self.start_api_call(KeyType::ManuallyLogGateExposure, gate_name);
         let interned_gate_name = InternedString::from_str_ref(gate_name);
         let user_internal = self.internalize_user(user);
 
         let (details, evaluation) =
             self.evaluate_spec_raw(&user_internal, gate_name, &SpecType::Gate, None);
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger.enqueue(EnqueueExposureOp::gate_exposure(
             &user_internal,
@@ -1861,6 +1933,10 @@ impl Statsig {
         user: &StatsigUser,
         dynamic_config_name: &str,
     ) {
+        let api_call = self.start_api_call(
+            KeyType::ManuallyLogDynamicConfigExposure,
+            dynamic_config_name,
+        );
         let interned_dynamic_config_name = InternedString::from_str_ref(dynamic_config_name);
         let user_internal = self.internalize_user(user);
 
@@ -1870,6 +1946,7 @@ impl Statsig {
             &SpecType::DynamicConfig,
             None,
         );
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger
             .enqueue(EnqueueExposureOp::dynamic_config_exposure(
@@ -1951,10 +2028,12 @@ impl Statsig {
     }
 
     pub fn manually_log_experiment_exposure(&self, user: &StatsigUser, experiment_name: &str) {
+        let api_call = self.start_api_call(KeyType::ManuallyLogExperimentExposure, experiment_name);
         let interned_experiment_name = InternedString::from_str_ref(experiment_name);
         let user_internal = self.internalize_user(user);
         let (details, evaluation) =
             self.evaluate_spec_raw(&user_internal, experiment_name, &SpecType::Experiment, None);
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger
             .enqueue(EnqueueExposureOp::experiment_exposure(
@@ -2203,11 +2282,13 @@ impl Statsig {
         layer_name: &str,
         parameter_name: String,
     ) {
+        let api_call = self.start_api_call(KeyType::ManuallyLogLayerParameterExposure, layer_name);
         let interned_layer_name = InternedString::from_str_ref(layer_name);
         let interned_parameter_name = InternedString::from_string(parameter_name);
         let user_internal = self.internalize_user(user);
         let (details, evaluation) =
             self.evaluate_spec_raw(&user_internal, layer_name, &SpecType::Layer, None);
+        self.end_api_call(api_call, Some(&details));
 
         self.event_logger
             .enqueue(EnqueueExposureOp::layer_param_exposure(
@@ -3635,3 +3716,26 @@ mod id_list_source_tests;
 #[cfg(test)]
 #[path = "statsig_id_list_recovery_tests.rs"]
 mod id_list_recovery_tests;
+
+impl Statsig {
+    /// For the HTTP queue, `retainedBytes` is a conservative wire-size estimate for
+    /// pending exposures. Once drained, batches retain their exact serialized event
+    /// bytes through retries and in-flight delivery. The count excludes HTTP envelopes.
+    pub fn get_delivery_queue_stats(&self) -> serde_json::Value {
+        self.event_logger.delivery_queue_stats()
+    }
+    pub async fn flush_diagnostics(&self, timeout: Duration) -> Result<(), StatsigErr> {
+        self.ensure_background_tasks_running();
+        match tokio::time::timeout(
+            timeout,
+            self.event_logger.flush_observed_http(&self.statsig_runtime),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(StatsigErr::LogEventError(
+                "HTTP queue flush deadline expired".into(),
+            )),
+        }
+    }
+}

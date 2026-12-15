@@ -185,6 +185,7 @@ export async function downloadAndUnzipAssets(
 export function zipAndMoveAssets(
   mappedAssets: ReturnType<typeof mapAssetsToTargets>,
   workingDir: string,
+  entryTime?: Date,
 ) {
   Log.stepBegin('Zipping Assets');
 
@@ -224,7 +225,7 @@ export function zipAndMoveAssets(
           execSync(`cp ${file} ${path.resolve(tempDir, fileName)}`);
         });
 
-        zipDirectory(tempDir, outpath);
+        zipDirectory(tempDir, outpath, entryTime);
         Log.stepProgress(
           `Compressed ${config.files.length} files to ${outpath}`,
         );

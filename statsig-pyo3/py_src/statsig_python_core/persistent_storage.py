@@ -10,7 +10,7 @@ class StickyValues(TypedDict):
     secondary_exposures: List[Dict[str, str]]
     explicit_parameters: Optional[List[str]]
     config_delegate: Optional[str]
-    undelegated_secondary_exposures: List[Dict[str, str]]
+    undelegated_secondary_exposures: Optional[List[Dict[str, str]]]
     config_version: Optional[int]
     time: int
 

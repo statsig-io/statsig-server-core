@@ -47,11 +47,9 @@ pub fn convert_dict_to_user_persisted_values(
             let group_name: Option<String> = extract_or_default!(py_dict, "group_name", None);
             let secondary_exposures: Bound<'_, PyList> =
                 extract_or_default!(py_dict, "secondary_exposures", PyList::empty(py));
-            let undelegated_secondary_exposures: Bound<'_, PyList> = extract_or_default!(
-                py_dict,
-                "undelegated_secondary_exposures",
-                PyList::empty(py)
-            );
+            // save() writes None when there are no undelegated exposures, so accept it on load
+            let undelegated_secondary_exposures: Option<Bound<'_, PyList>> =
+                extract_or_default!(py_dict, "undelegated_secondary_exposures", None);
             let config_delegate: Option<String> =
                 extract_or_default!(py_dict, "config_delegate", None);
             let explicit_parameters: Option<Bound<'_, PyList>> =
@@ -72,9 +70,9 @@ pub fn convert_dict_to_user_persisted_values(
                 json_value: json_value
                     .map(|v| DynamicReturnable::from_map(py_dict_to_json_value_map(&v))),
                 secondary_exposures: convert_py_lists_to_secondary_exposures(&secondary_exposures)?,
-                undelegated_secondary_exposures: Some(convert_py_lists_to_secondary_exposures(
-                    &undelegated_secondary_exposures,
-                )?),
+                undelegated_secondary_exposures: undelegated_secondary_exposures
+                    .map(|e| convert_py_lists_to_secondary_exposures(&e))
+                    .transpose()?,
                 explicit_parameters: converted_explicit_parameters
                     .map(ExplicitParameters::from_vec),
                 config_version,

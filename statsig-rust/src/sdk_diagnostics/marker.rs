@@ -28,6 +28,24 @@ pub enum KeyType {
     GetLayer,
     #[serde(rename = "get_client_initialize_response")]
     GetClientInitializeResponse,
+    #[serde(rename = "get_parameter_store")]
+    GetParameterStore,
+    #[serde(rename = "log_event")]
+    LogEvent,
+    #[serde(rename = "manually_log_gate_exposure")]
+    ManuallyLogGateExposure,
+    #[serde(rename = "manually_log_dynamic_config_exposure")]
+    ManuallyLogDynamicConfigExposure,
+    #[serde(rename = "manually_log_experiment_exposure")]
+    ManuallyLogExperimentExposure,
+    #[serde(rename = "manually_log_layer_parameter_exposure")]
+    ManuallyLogLayerParameterExposure,
+    #[serde(rename = "get_cmab_ranked_groups")]
+    GetCmabRankedGroups,
+    #[serde(rename = "log_cmab_exposure")]
+    LogCmabExposure,
+    #[serde(rename = "get_entity_list")]
+    GetEntityList,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

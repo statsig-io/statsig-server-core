@@ -415,3 +415,23 @@ async fn test_layer_json_exposure_uses_serialized_sampling_info() {
 
     assert_lt!(event_count, 20);
 }
+
+#[test]
+fn downstream_can_construct_event_and_batch_literals() {
+    use statsig_rust::event_logging::{
+        event_queue::batch::EventBatch, statsig_event_internal::StatsigEventInternal,
+    };
+
+    let diagnostic = StatsigEventInternal::new_diagnostic_event(Default::default());
+    let event = StatsigEventInternal {
+        event_data: diagnostic.event_data,
+        user: diagnostic.user,
+        time: 42,
+        secondary_exposures: None,
+    };
+    let batch = EventBatch {
+        attempts: 0,
+        events: vec![event],
+    };
+    assert_eq!(batch.events[0].time, 42);
+}

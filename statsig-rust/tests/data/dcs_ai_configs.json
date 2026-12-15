@@ -1,0 +1,89 @@
+{
+  "feature_gates": {},
+  "dynamic_configs": {
+    "a_config": {
+      "type": "dynamic_config",
+      "salt": "salt-a-config",
+      "enabled": true,
+      "defaultValue": { "color": "blue" },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    },
+    "prompt:3xVqT9pLmN2wRbK8sYdFhJ": {
+      "type": "dynamic_config",
+      "salt": "salt-prompt-version",
+      "enabled": true,
+      "defaultValue": {
+        "model": "gpt-5",
+        "prompts": [{ "role": "system", "content": "You are a support bot." }]
+      },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    },
+    "prompt:3xVqT9pLmN2wRbK8sYdFhJ::1oPmYcP1fQvRZ0XYkAUSdL": {
+      "type": "dynamic_config",
+      "salt": "salt-prompt-version-pipeline",
+      "enabled": true,
+      "defaultValue": {
+        "model": "gpt-5",
+        "prompts": [{ "role": "system", "content": "You are a support bot." }]
+      },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    },
+    "agent:6gHtR4kWzQ1cNvB7mXpLsE": {
+      "type": "dynamic_config",
+      "salt": "salt-agent-version",
+      "enabled": true,
+      "defaultValue": { "instructions": "Answer support questions." },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    },
+    "prompt_targeting_rules:support bot": {
+      "type": "dynamic_config",
+      "salt": "salt-targeting-rules",
+      "enabled": true,
+      "defaultValue": { "target": "prompt:support bot" },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    },
+    "prompt::trigger": {
+      "type": "dynamic_config",
+      "salt": "salt-prompt-pipeline",
+      "enabled": true,
+      "defaultValue": { "color": "red" },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    },
+    "agent:my_agent": {
+      "type": "dynamic_config",
+      "salt": "salt-agent-lookalike",
+      "enabled": true,
+      "defaultValue": { "color": "green" },
+      "rules": [],
+      "idType": "userID",
+      "entity": "dynamic_config",
+      "version": 1
+    }
+  },
+  "layer_configs": {},
+  "param_stores": {},
+  "cmab_configs": {},
+  "experiment_to_layer": {},
+  "condition_map": {},
+  "has_updates": true,
+  "time": 1,
+  "response_format": "dcs-v2"
+}

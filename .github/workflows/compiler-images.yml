@@ -1,0 +1,109 @@
+name: Stage compiler images
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: server-core-compiler-images-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'statsig-io/private-statsig-server-core' &&
+      github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: centos7-x86_64
+            arch: amd64
+            runner: ubuntu-24.04
+          - lane: centos7-aarch64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+          - lane: alpine-x86_64
+            arch: amd64
+            runner: ubuntu-24.04
+          - lane: alpine-aarch64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      LANE: ${{ matrix.lane }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Verify native runner tools
+        run: |
+          if [[ $ARCH == amd64 ]]; then
+            [[ $(uname -m) == x86_64 ]] || exit 1
+          else
+            [[ $(uname -m) == aarch64 ]] || exit 1
+          fi
+          skopeo --version
+          zstd --version
+      - name: Build and smoke-test without registry credentials
+        run: |
+          RECIPE_SHA256=$(sha256sum cli/src/docker/Dockerfile.centos7 cli/src/docker/Dockerfile.alpine \
+            .github/scripts/build-compiler-image.sh | sha256sum | cut -d' ' -f1)
+          echo "RECIPE_SHA256=$RECIPE_SHA256" >> "$GITHUB_ENV"
+          bash .github/scripts/build-compiler-image.sh "$LANE" "staged-compiler:$LANE" "$GITHUB_SHA" \
+            "$RECIPE_SHA256" "$RUNNER_TEMP/compiler-image-id"
+      - name: Export the tested image and inventory as a private artifact
+        run: |
+          artifact="$RUNNER_TEMP/compiler-artifact"
+          mkdir "$artifact"
+          layout=$(mktemp -d)
+          trap 'rm -rf -- "$layout"' EXIT
+          tested_image_id=$(<"$RUNNER_TEMP/compiler-image-id")
+          [[ $tested_image_id =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          docker image inspect "$tested_image_id" > "$layout/tested-image.json"
+          skopeo copy --format oci --digestfile "$layout/digest" \
+            "docker-daemon:$tested_image_id" "oci:$layout/image:compiler"
+
+          manifest_digest=$(<"$layout/digest")
+          [[ $manifest_digest =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          manifest="$layout/image/blobs/sha256/${manifest_digest#sha256:}"
+          image_id=$(jq -er '.config.digest | select(test("\\Asha256:[0-9a-f]{64}\\z"))' "$manifest")
+          config="$layout/image/blobs/sha256/${image_id#sha256:}"
+          cp -- "$manifest" "$artifact/compiler-$LANE.manifest.json"
+          cp -- "$config" "$artifact/compiler-$LANE.config.json"
+          archive="$artifact/compiler-$LANE.oci.tar.zst"
+          # Stream the tar into zstd and release each OCI blob as it is archived.
+          tar --remove-files -C "$layout/image" -cf - oci-layout index.json blobs \
+            | zstd --quiet -1 -T1 > "$archive"
+          archive_sha256=$(sha256sum "$archive" | cut -d' ' -f1)
+          jq -n --arg lane "$LANE" --arg platform "linux/$ARCH" --arg source "$GITHUB_SHA" \
+            --arg recipe "$RECIPE_SHA256" --arg digest "$manifest_digest" --arg image_id "$image_id" \
+            --arg archive_sha256 "$archive_sha256" '
+              {schema_version: 1, lane: $lane, platform: $platform, source_sha: $source,
+              recipe_sha256: $recipe, manifest_digest: $digest, image_id: $image_id,
+              archive_sha256: $archive_sha256}
+            ' > "$artifact/compiler-$LANE.json"
+          {
+            printf '### Staged %s\n\n' "$LANE"
+            printf 'Manifest digest `%s`\n\n' "$manifest_digest"
+            printf 'Tested Docker image ID `%s`\n\n' "$tested_image_id"
+            printf 'OCI configuration digest `%s`\n\n' "$image_id"
+            printf 'Source commit `%s`\n\n' "$GITHUB_SHA"
+            printf 'Private artifact size %s bytes\n' "$(stat --format=%s "$archive")"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compiler-image-${{ matrix.lane }}
+          path: ${{ runner.temp }}/compiler-artifact/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

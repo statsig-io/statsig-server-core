@@ -200,3 +200,25 @@ fn fake_evaluation(name: &str, rule_id: &str) -> BaseEvaluation {
     }))
     .expect("failed to build fake base evaluation")
 }
+
+#[test]
+fn dedupe_hash_matches_the_previous_variable_length_input() {
+    let data = UserData {
+        user_id: Some(dyn_value!("user")),
+        custom_ids: Some(StatsigUserDataMap::from([
+            ("companyID".into(), dyn_value!("company")),
+            ("stableID".into(), dyn_value!("device")),
+        ])),
+        ..Default::default()
+    };
+    let previous = vec![
+        data.get_unit_id_hash("userID"),
+        data.get_unit_id_hash("stableID"),
+        data.get_unit_id_hash("companyID"),
+        data.sum_custom_id_hashes(),
+    ];
+    assert_eq!(
+        data.create_exposure_dedupe_user_hash(Some("companyID")),
+        statsig_rust::hashing::hash_one(previous)
+    );
+}

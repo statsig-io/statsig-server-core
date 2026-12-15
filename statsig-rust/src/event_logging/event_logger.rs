@@ -1,7 +1,6 @@
 use super::{
     event_queue::{
-        batch::EventBatch,
-        queue::{EventQueue, QueueReconcileResult},
+        queue::{EventQueue, QueueReconcileResult, RetainedBatch},
         queued_event::{EnqueueOperation, QueuedEvent},
         queued_secondary_expo::EnqueueSecondaryExposureAsPrimaryOp,
     },
@@ -23,6 +22,7 @@ use crate::{
     EventLoggingAdapter, StatsigErr, StatsigOptions, StatsigRuntime,
 };
 use dashmap::DashMap;
+use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -38,6 +38,7 @@ pub const DEFAULT_PENDING_BATCH_COUNT_MAX: u32 = 100;
 
 const BG_LOOP_TAG: &str = "EVT_LOG_BG_LOOP";
 const LIMIT_FLUSH_TAG: &str = "EVT_LOG_LIMIT_FLUSH";
+const OBSERVED_HTTP_FLUSH_TAG: &str = "EVT_LOG_OBSERVED_HTTP_FLUSH";
 const DEFAULT_BATCH_SIZE: u32 = MAX_BATCH_SIZE;
 const MAX_LIMIT_FLUSH_TASKS: usize = 5;
 
@@ -49,8 +50,74 @@ pub enum ExposureTrigger {
 
 const TAG: &str = stringify!(EvtLogger);
 
+#[derive(Default)]
+struct HttpRouteStats {
+    attempts: AtomicU64,
+    accepted_standard: AtomicU64,
+    accepted_diagnostics: AtomicU64,
+    combined_batches: AtomicU64,
+    diagnostic_batches: AtomicU64,
+    standard_batches: AtomicU64,
+    failures: AtomicU64,
+}
+#[derive(Default)]
+struct ObservedHttpFlush {
+    result: Mutex<Option<bool>>,
+    settled: Notify,
+}
+impl ObservedHttpFlush {
+    fn complete(&self, success: bool) {
+        let mut result = self.result.lock();
+        if result.is_none() {
+            *result = Some(success);
+        }
+        self.settled.notify_waiters();
+    }
+    async fn wait(&self) -> Result<(), StatsigErr> {
+        loop {
+            let notified = self.settled.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(success) = *self.result.lock() {
+                return if success {
+                    Ok(())
+                } else {
+                    Err(StatsigErr::LogEventError(
+                        "HTTP queue flush failed or was interrupted".into(),
+                    ))
+                };
+            }
+            notified.await;
+        }
+    }
+}
+#[derive(Default)]
+struct HttpFlushGeneration {
+    job: Mutex<Option<Arc<ObservedHttpFlush>>>,
+    // Periodic/limit senders may run concurrently. A manual drain also waits
+    // for batches those senders have already removed from the queue.
+    drain: tokio::sync::RwLock<()>,
+}
+struct ObservedHttpFlushGuard {
+    owner: Arc<EventLogger>,
+    generation: Arc<HttpFlushGeneration>,
+    job: Arc<ObservedHttpFlush>,
+}
+impl Drop for ObservedHttpFlushGuard {
+    fn drop(&mut self) {
+        if Arc::ptr_eq(
+            &self.owner.observed_http_flush.load_full(),
+            &self.generation,
+        ) {
+            self.job.complete(false);
+        }
+    }
+}
+
 pub struct EventLogger {
     queue: EventQueue,
+    http_stats: HttpRouteStats,
+    observed_http_flush: arc_swap::ArcSwap<HttpFlushGeneration>,
     options: Arc<StatsigOptions>,
     logging_adapter: Arc<dyn EventLoggingAdapter>,
     event_sampler: ExposureSampling,
@@ -79,6 +146,8 @@ impl EventLogger {
         statsig_rt: &Arc<StatsigRuntime>,
     ) -> Arc<Self> {
         let me = Arc::new(Self {
+            http_stats: HttpRouteStats::default(),
+            observed_http_flush: arc_swap::ArcSwap::from_pointee(HttpFlushGeneration::default()),
             queue: EventQueue::new(
                 options
                     .event_logging_max_queue_size
@@ -110,6 +179,15 @@ impl EventLogger {
 
     pub fn enqueue(self: &Arc<Self>, operation: impl EnqueueOperation) {
         if self.options.disable_all_logging == Some(true) {
+            return;
+        }
+
+        if operation.is_sdk_diagnostic() {
+            self.add_http_pending_event(
+                operation
+                    .into_queued_event(super::exposure_sampling::EvtSamplingDecision::ForceSampled),
+                true,
+            );
             return;
         }
 
@@ -181,7 +259,16 @@ impl EventLogger {
     }
 
     fn add_pending_event(&self, pending_event: QueuedEvent) {
-        match self.queue.add(pending_event) {
+        self.add_http_pending_event(pending_event, false);
+    }
+
+    fn add_http_pending_event(&self, pending_event: QueuedEvent, diagnostic: bool) {
+        let result = if diagnostic {
+            self.queue.add_diagnostic(pending_event)
+        } else {
+            self.queue.add(pending_event)
+        };
+        match result {
             QueueAddResult::Noop => (),
             QueueAddResult::NeedsFlush => self.limit_flush_notify.notify_one(),
             QueueAddResult::NeedsFlushAndDropped(dropped_events_count) => {
@@ -212,6 +299,65 @@ impl EventLogger {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    /// This helper owns only an observation. The single runtime-owned task
+    /// continues to hold popped batches when a caller's deadline expires.
+    pub async fn flush_observed_http(
+        self: &Arc<Self>,
+        statsig_rt: &Arc<StatsigRuntime>,
+    ) -> Result<(), StatsigErr> {
+        let generation = self.observed_http_flush.load_full();
+        // A worker already in flight may have taken its snapshot before this
+        // caller enqueued its last event. Follow it with a fresh shared drain.
+        let prior = generation
+            .job
+            .lock()
+            .clone()
+            .filter(|job| job.result.lock().is_none());
+        // Preserve an earlier failure for this observer, but still drain records
+        // that arrived after the earlier worker took its snapshot.
+        let prior_result = match prior {
+            Some(prior) => prior.wait().await,
+            None => Ok(()),
+        };
+        let (job, start) = {
+            let mut slot = generation.job.lock();
+            match slot.as_ref().filter(|job| job.result.lock().is_none()) {
+                Some(job) => (job.clone(), false),
+                None => {
+                    let job = Arc::new(ObservedHttpFlush::default());
+                    *slot = Some(job.clone());
+                    (job, true)
+                }
+            }
+        };
+        if start {
+            let guard = ObservedHttpFlushGuard {
+                owner: self.clone(),
+                generation,
+                job: job.clone(),
+            };
+            let runtime = statsig_rt.clone();
+            // The generic runtime spawns before registering its JoinHandle. A
+            // fast empty flush must not finish/remove itself before insertion.
+            let (registered, registration) = tokio::sync::oneshot::channel();
+            let spawn = statsig_rt.spawn(OBSERVED_HTTP_FLUSH_TAG, move |_| async move {
+                if registration.await.is_err() {
+                    return;
+                }
+                let success = guard.owner.flush_all_pending_events(&runtime).await.is_ok();
+                guard.job.complete(success);
+                drop(guard);
+            });
+            if spawn.is_err() {
+                job.complete(false);
+            } else {
+                let _ = registered.send(());
+            }
+        }
+        let current_result = job.wait().await;
+        prior_result.and(current_result)
+    }
+
     pub async fn flush_all_pending_events(
         &self,
         statsig_rt: &Arc<StatsigRuntime>,
@@ -221,9 +367,8 @@ impl EventLogger {
         // no longer in the queue and would otherwise not be awaited by a manual
         // flush. Without this, flush_events() can return while exposures are
         // still being delivered (or, on shutdown, get aborted and dropped).
-        // Scheduled flushes run inline in the bg loop (not as LIMIT_FLUSH_TAG
-        // tasks), so a manual flush can still return while one is in flight;
-        // shutdown() stops and awaits the bg loop, covering flush-then-shutdown.
+        // The drain lock in try_flush_all_pending_events also covers a send
+        // already running inline in the scheduled background loop.
         statsig_rt.await_tasks_with_tag(LIMIT_FLUSH_TAG).await;
 
         self.try_flush_all_pending_events(FlushType::Manual).await
@@ -243,6 +388,14 @@ impl EventLogger {
         statsig_rt.await_tasks_with_tag(BG_LOOP_TAG).await;
         statsig_rt.await_tasks_with_tag(LIMIT_FLUSH_TAG).await;
 
+        // Observe the independently owned helper task without removing its
+        // runtime handle: shutdown deadline cancellation must still abort it.
+        let generation = self.observed_http_flush.load_full();
+        let observed = generation.job.lock().clone();
+        if let Some(job) = observed {
+            let _ = job.wait().await;
+        }
+
         // Finally flush whatever remains in the queue.
         self.try_flush_all_pending_events(FlushType::Shutdown).await
     }
@@ -254,7 +407,19 @@ impl EventLogger {
     }
 
     pub(crate) fn discard_inherited_events_after_fork(&self) {
+        self.observed_http_flush.store(Arc::default());
         self.queue.clear();
+        for counter in [
+            &self.http_stats.attempts,
+            &self.http_stats.accepted_standard,
+            &self.http_stats.accepted_diagnostics,
+            &self.http_stats.combined_batches,
+            &self.http_stats.diagnostic_batches,
+            &self.http_stats.standard_batches,
+            &self.http_stats.failures,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
         self.non_exposed_checks.clear();
     }
 
@@ -340,9 +505,11 @@ impl EventLogger {
     }
 
     async fn try_flush_all_pending_events(&self, flush_type: FlushType) -> Result<(), StatsigErr> {
+        let generation = self.observed_http_flush.load_full();
+        let _draining = generation.drain.write().await;
         self.prepare_event_queue_for_flush(flush_type);
 
-        let batches = self.queue.take_all_batches();
+        let batches = self.queue.take_all_retained_batches();
 
         let results = futures::future::join_all(batches.into_iter().map(|mut batch| async {
             match self.log_batch(&mut batch, flush_type).await {
@@ -387,9 +554,11 @@ impl EventLogger {
     }
 
     async fn flush_next_batch(&self, flush_type: FlushType) -> bool {
+        let generation = self.observed_http_flush.load_full();
+        let _draining = generation.drain.read().await;
         self.prepare_event_queue_for_flush(flush_type);
 
-        let mut batch = match self.queue.take_next_batch() {
+        let mut batch = match self.queue.take_next_retained_batch() {
             Some(batch) => batch,
             None => return false,
         };
@@ -410,7 +579,7 @@ impl EventLogger {
 
     async fn log_batch(
         &self,
-        batch: &mut EventBatch,
+        retained: &mut RetainedBatch,
         flush_type: FlushType,
     ) -> Result<(), StatsigErr> {
         let statsig_metadata = StatsigMetadata::get_with_log_event_extras(
@@ -420,6 +589,25 @@ impl EventLogger {
             flush_type.to_string(),
         );
 
+        let diagnostic_count = retained.diagnostic_count();
+        let batch = &mut retained.batch;
+        let standard_count = batch.events.len() as u64 - diagnostic_count;
+        self.http_stats.attempts.fetch_add(1, Ordering::Relaxed);
+        if diagnostic_count > 0 {
+            self.http_stats
+                .diagnostic_batches
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        if standard_count > 0 {
+            self.http_stats
+                .standard_batches
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        if diagnostic_count > 0 && standard_count > 0 {
+            self.http_stats
+                .combined_batches
+                .fetch_add(1, Ordering::Relaxed);
+        }
         let result = self
             .logging_adapter
             .log_events(batch.get_log_event_request(statsig_metadata))
@@ -429,13 +617,53 @@ impl EventLogger {
 
         match result {
             Ok(true) => {
+                self.http_stats
+                    .accepted_standard
+                    .fetch_add(standard_count, Ordering::Relaxed);
+                self.http_stats
+                    .accepted_diagnostics
+                    .fetch_add(diagnostic_count, Ordering::Relaxed);
                 self.ops_stats.log_event_request_success(batch.events.len());
                 Ok(())
             }
-            Ok(false) => Err(StatsigErr::LogEventError("Unknown Failure".into())),
+            Ok(false) => {
+                self.http_stats.failures.fetch_add(1, Ordering::Relaxed);
+                Err(StatsigErr::LogEventError("Unknown Failure".into()))
+            }
             Err(StatsigErr::NetworkError(NetworkError::DisableNetworkOn(_))) => Ok(()),
-            Err(e) => Err(e),
+            Err(e) => {
+                self.http_stats.failures.fetch_add(1, Ordering::Relaxed);
+                Err(e)
+            }
         }
+    }
+
+    pub fn delivery_queue_stats(&self) -> serde_json::Value {
+        let mut stats = self.queue.stats();
+        let accepted_standard = self.http_stats.accepted_standard.load(Ordering::Relaxed);
+        let accepted_diagnostics = self.http_stats.accepted_diagnostics.load(Ordering::Relaxed);
+        for (key, accepted) in [
+            ("standard", accepted_standard),
+            ("diagnostics", accepted_diagnostics),
+        ] {
+            let lane = &mut stats[key];
+            lane["accepted"] = serde_json::json!(accepted);
+            lane["terminalUnaccepted"] = serde_json::json!(lane["admitted"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_sub(accepted)
+                .saturating_sub(lane["retainedCount"].as_u64().unwrap_or(0)));
+        }
+        stats["http"] = serde_json::json!({
+            "attempts":self.http_stats.attempts.load(Ordering::Relaxed),
+            "combinedBatches":self.http_stats.combined_batches.load(Ordering::Relaxed),
+            "diagnosticBatches":self.http_stats.diagnostic_batches.load(Ordering::Relaxed),
+            "standardBatches":self.http_stats.standard_batches.load(Ordering::Relaxed),
+            "failures":self.http_stats.failures.load(Ordering::Relaxed),
+            "acceptedStandard":accepted_standard,"acceptedDiagnostics":accepted_diagnostics,
+        });
+        stats["mode"] = serde_json::json!("default");
+        stats
     }
 
     fn prepare_event_queue_for_flush(&self, flush_type: FlushType) {
@@ -467,9 +695,10 @@ impl EventLogger {
     fn try_requeue_failed_batch(
         &self,
         error: &StatsigErr,
-        batch: EventBatch,
+        retained: RetainedBatch,
         flush_type: FlushType,
     ) {
+        let batch = &retained.batch;
         let is_non_retryable = matches!(
             error,
             StatsigErr::NetworkError(NetworkError::RequestNotRetryable(_, _, _))
@@ -478,11 +707,11 @@ impl EventLogger {
         let is_max_retries = batch.attempts > EventLoggerConstants::max_log_event_retries();
 
         if is_non_retryable || is_max_retries {
-            self.drop_events_for_failure(error, batch, flush_type);
+            self.drop_events_for_failure(error, retained, flush_type);
             return;
         }
 
-        let dropped_events_count = match self.queue.requeue_batch(batch) {
+        let dropped_events_count = match self.queue.requeue_retained_batch(retained) {
             QueueReconcileResult::Success => return,
             QueueReconcileResult::DroppedEvents(dropped_events_count) => dropped_events_count,
             QueueReconcileResult::LockFailure => {
@@ -511,9 +740,10 @@ impl EventLogger {
     fn drop_events_for_failure(
         &self,
         error: &StatsigErr,
-        batch: EventBatch,
+        retained: RetainedBatch,
         flush_type: FlushType,
     ) {
+        let batch = &retained.batch;
         let dropped_events_count = batch.events.len() as u64;
 
         let kind = match flush_type {
@@ -560,14 +790,9 @@ impl EventLogger {
             return;
         }
 
-        let result = self.queue.add(QueuedEvent::Passthrough(
+        self.add_pending_event(QueuedEvent::Passthrough(
             StatsigEventInternal::new_non_exposed_checks_event(checks),
         ));
-
-        if let QueueAddResult::NeedsFlushAndDropped(dropped_events_count) = result {
-            self.enqueue_dropped_events_count
-                .fetch_add(dropped_events_count, Ordering::Relaxed);
-        }
     }
 
     fn try_log_enqueue_dropped_events(&self) {
@@ -599,5 +824,118 @@ impl EventLogger {
             self.queue.max_pending_batches,
             self.queue.batch_size
         );
+    }
+}
+
+#[cfg(test)]
+mod two_queue_tests {
+    use super::*;
+    use crate::event_logging::event_queue::queued_passthrough::{
+        EnqueueDiagnosticOp, EnqueuePassthroughOp,
+    };
+    struct AcceptHttp;
+    #[async_trait::async_trait]
+    impl EventLoggingAdapter for AcceptHttp {
+        async fn start(&self, _: &Arc<StatsigRuntime>) -> Result<(), StatsigErr> {
+            Ok(())
+        }
+        async fn log_events(
+            &self,
+            _: crate::log_event_payload::LogEventRequest,
+        ) -> Result<bool, StatsigErr> {
+            Ok(true)
+        }
+        async fn shutdown(&self) -> Result<(), StatsigErr> {
+            Ok(())
+        }
+        fn should_schedule_background_flush(&self) -> bool {
+            false
+        }
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn repeated_empty_observed_flushes_do_not_retain_finished_runtime_handles() {
+        let runtime = StatsigRuntime::get_runtime();
+        let options = Arc::new(StatsigOptions::default());
+        let transport: Arc<dyn EventLoggingAdapter> = Arc::new(AcceptHttp);
+        let logger = EventLogger::new(
+            "secret-empty-http-helper-test",
+            &options,
+            &transport,
+            &runtime,
+        );
+        let baseline = runtime.get_num_active_tasks();
+        for _ in 0..500 {
+            logger.flush_observed_http(&runtime).await.unwrap();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(200);
+        while runtime.get_num_active_tasks() > baseline && std::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(runtime.get_num_active_tasks(), baseline);
+        assert_eq!(logger.delivery_queue_stats()["http"]["attempts"], 0);
+        logger.force_shutdown();
+        runtime.shutdown();
+    }
+
+    #[tokio::test]
+    async fn later_flush_drains_its_events_after_a_prior_flush_fails() {
+        let runtime = StatsigRuntime::get_runtime();
+        let transport: Arc<dyn EventLoggingAdapter> = Arc::new(AcceptHttp);
+        let logger = EventLogger::new(
+            "secret-overlapping-failed-flush",
+            &Arc::new(StatsigOptions::default()),
+            &transport,
+            &runtime,
+        );
+        let prior = Arc::new(ObservedHttpFlush::default());
+        *logger.observed_http_flush.load().job.lock() = Some(prior.clone());
+        logger.enqueue(EnqueueDiagnosticOp {
+            event: StatsigEventInternal::new_diagnostic_event(Default::default()),
+        });
+        let later = logger.flush_observed_http(&runtime);
+        tokio::pin!(later);
+        assert!(futures::poll!(&mut later).is_pending());
+        prior.complete(false);
+        assert!(later.await.is_err());
+        assert_eq!(logger.delivery_queue_stats()["diagnostics"]["accepted"], 1);
+        logger.force_shutdown();
+        runtime.shutdown();
+    }
+
+    #[tokio::test]
+    async fn fork_discard_resets_http_acceptance_with_queue_budget_generation() {
+        let runtime = StatsigRuntime::get_runtime();
+        let options = Arc::new(StatsigOptions::default());
+        let transport: Arc<dyn EventLoggingAdapter> = Arc::new(AcceptHttp);
+        let logger = EventLogger::new("secret-fork-counter-test", &options, &transport, &runtime);
+        let standard = || EnqueuePassthroughOp {
+            event: StatsigEventInternal::new_custom_event(
+                crate::user::StatsigUserLoggable::null(),
+                "normal".into(),
+                None,
+                None,
+            ),
+        };
+        logger.enqueue(standard());
+        logger.enqueue(EnqueueDiagnosticOp {
+            event: StatsigEventInternal::new_diagnostic_event(Default::default()),
+        });
+        logger.flush_all_pending_events(&runtime).await.unwrap();
+        assert_eq!(logger.delivery_queue_stats()["standard"]["accepted"], 1);
+        assert_eq!(logger.delivery_queue_stats()["diagnostics"]["accepted"], 1);
+        logger.enqueue(standard());
+        logger.discard_inherited_events_after_fork();
+        let reset = logger.delivery_queue_stats();
+        for lane in ["standard", "diagnostics"] {
+            assert_eq!(reset[lane]["accepted"], 0);
+            assert_eq!(reset[lane]["admitted"], 0);
+            assert_eq!(reset[lane]["retainedCount"], 0);
+        }
+        logger.enqueue(standard());
+        let child = logger.delivery_queue_stats();
+        assert_eq!(child["standard"]["admitted"], 1);
+        assert_eq!(child["standard"]["accepted"], 0);
+        logger.force_shutdown();
+        runtime.shutdown();
     }
 }

@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use chrono::Utc;
@@ -11,6 +13,40 @@ pub const API_CALL_WINDOW_CALLS: u32 = 25;
 const API_CALL_WINDOW_MS: u64 = 60_000;
 const API_CALL_SAMPLING_KEY: &str = "api_call";
 
+static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// IDs of the instances with an internal call open on this thread. Scoped
+    /// per instance so another Statsig instance called synchronously from
+    /// inside one (e.g. from an override callback) still records its calls.
+    static INTERNAL_CALL_OWNERS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// While alive, API calls the owning instance makes on this thread are
+/// internal to another call (e.g. the gate check behind a parameter store
+/// value) and are not recorded, so each public call the user makes counts once.
+pub struct InternalCallScope {
+    owner: u64,
+    // !Send: the scope must be dropped on the thread whose owner list it
+    // joined, or that thread keeps skipping the instance's sampled calls
+    _not_send: PhantomData<*const ()>,
+}
+
+impl Drop for InternalCallScope {
+    fn drop(&mut self) {
+        INTERNAL_CALL_OWNERS.with(|owners| {
+            let mut owners = owners.borrow_mut();
+            if let Some(i) = owners.iter().rposition(|owner| *owner == self.owner) {
+                owners.remove(i);
+            }
+        });
+    }
+}
+
+fn in_internal_call(owner: u64) -> bool {
+    INTERNAL_CALL_OWNERS.with(|owners| owners.borrow().contains(&owner))
+}
+
 /// Decides which evaluation calls get api_call diagnostics.
 ///
 /// Evaluations are the SDK's hot path, so sampling is done per time window,
@@ -18,6 +54,7 @@ const API_CALL_SAMPLING_KEY: &str = "api_call";
 /// window records the next `API_CALL_WINDOW_CALLS` calls and an unsampled one
 /// records none. An unrecorded call costs one relaxed atomic load.
 pub struct ApiCallDiagnostics {
+    instance_id: u64,
     remaining_calls: AtomicU32,
     window_started_at_ms: AtomicU64,
     next_marker_id: AtomicU64,
@@ -33,6 +70,7 @@ impl Default for ApiCallDiagnostics {
 impl ApiCallDiagnostics {
     pub fn new() -> Self {
         Self {
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             remaining_calls: AtomicU32::new(0),
             window_started_at_ms: AtomicU64::new(0),
             next_marker_id: AtomicU64::new(0),
@@ -44,6 +82,10 @@ impl ApiCallDiagnostics {
     /// the call's start and end markers, or None if this call is not recorded.
     pub fn try_record_call(&self) -> Option<String> {
         let mut remaining = self.remaining_calls.load(Ordering::Relaxed);
+        // only checked inside a sampled window, keeping the unsampled path to one load
+        if remaining == 0 || in_internal_call(self.instance_id) {
+            return None;
+        }
         loop {
             if remaining == 0 {
                 return None;
@@ -61,6 +103,16 @@ impl ApiCallDiagnostics {
         self.has_unsent_calls.store(true, Ordering::Relaxed);
         let id = self.next_marker_id.fetch_add(1, Ordering::Relaxed);
         Some(id.to_string())
+    }
+
+    /// Until the returned scope is dropped, calls this instance makes on the
+    /// current thread are part of the current call and are not recorded.
+    pub fn enter_internal_call(&self) -> InternalCallScope {
+        INTERNAL_CALL_OWNERS.with(|owners| owners.borrow_mut().push(self.instance_id));
+        InternalCallScope {
+            owner: self.instance_id,
+            _not_send: PhantomData,
+        }
     }
 
     /// Whether any call was recorded since the window's markers were last sent.
@@ -204,6 +256,39 @@ mod tests {
 
         api_calls.mark_calls_sent();
         assert!(!api_calls.has_unsent_calls());
+    }
+
+    #[test]
+    fn test_calls_inside_an_internal_scope_are_not_recorded() {
+        let configs = global_configs("secret-api-call-internal", Some(MAX_SAMPLING_RATE));
+        let api_calls = ApiCallDiagnostics::new();
+        assert!(api_calls.try_rotate_window_at(&configs, API_CALL_WINDOW_MS));
+
+        {
+            let _outer = api_calls.enter_internal_call();
+            {
+                let _inner = api_calls.enter_internal_call();
+                assert!(api_calls.try_record_call().is_none());
+            }
+            assert!(api_calls.try_record_call().is_none()); // still inside _outer
+        }
+
+        // internal calls don't use up the window's slots
+        assert_eq!(api_calls.try_record_call().as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn test_internal_scope_only_applies_to_its_own_instance() {
+        let configs = global_configs("secret-api-call-two-instances", Some(MAX_SAMPLING_RATE));
+        let a = ApiCallDiagnostics::new();
+        let b = ApiCallDiagnostics::new();
+        assert!(a.try_rotate_window_at(&configs, API_CALL_WINDOW_MS));
+        assert!(b.try_rotate_window_at(&configs, API_CALL_WINDOW_MS));
+
+        // e.g. A resolving a parameter while a callback on the same thread uses B
+        let _a_internal = a.enter_internal_call();
+        assert!(a.try_record_call().is_none());
+        assert_eq!(b.try_record_call().as_deref(), Some("0"));
     }
 
     #[test]

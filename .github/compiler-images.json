@@ -1,0 +1,11 @@
+{
+  "images": {
+    "alpine-aarch64": "docker.io/statsig/server-core-alpine-aarch64@sha256:9a1d43cd07858a94c9b3c04a9eb8a25d2f2cc33da11ad8223f16511f40a7467b",
+    "alpine-x86_64": "docker.io/statsig/server-core-alpine-x86_64@sha256:2af2e8fdf3f011449780c3026b17343d8ae3b58c709e069772bd3b9b6f162fae",
+    "centos7-aarch64": "docker.io/statsig/server-core-centos7-aarch64@sha256:a5238949a0210a85d49117806f180542def2aab83fd58932cd4b8339d174559f",
+    "centos7-x86_64": "docker.io/statsig/server-core-centos7-x86_64@sha256:da4f17d9612aaa0e15386c8a37f2e16f1c130c87c39ec7088188341226123888"
+  },
+  "recipe_sha256": "bfdafdc452f8fa22a9cd94230dc09619a28d58f98272649c1da79f69e3f624c7",
+  "schema_version": 1,
+  "source_sha": "6369c84fb4d83ae5fc00e8ac284cb7e6dc01b9a2"
+}

@@ -37,6 +37,10 @@ pub(crate) fn gcir_process_iter<T: GCIRHashable>(
             continue;
         }
 
+        if spec.entity == "dynamic_config" && is_ai_config_spec_name(name.as_str()) {
+            continue;
+        }
+
         if should_filter_entity(spec, name.as_str(), options) {
             continue;
         }
@@ -89,6 +93,24 @@ pub(crate) fn gcir_process_iter<T: GCIRHashable>(
     }
 
     Ok(results)
+}
+
+/// AI config versions (`prompt:<id>`, `agent:<id>`) and their targeting rules
+/// (`prompt_targeting_rules:<name>`) are only read by server-side AI SDKs, so
+/// client responses leave them out, along with their release pipeline copies
+/// (`<name>::<triggerID>`). Statsig reserves these name prefixes.
+fn is_ai_config_spec_name(name: &str) -> bool {
+    let name = name
+        .split_once("::")
+        .map_or(name, |(config_name, _)| config_name);
+    if let Some(ai_config_name) = name.strip_prefix("prompt_targeting_rules:") {
+        return !ai_config_name.is_empty();
+    }
+    name.strip_prefix("prompt:")
+        .or_else(|| name.strip_prefix("agent:"))
+        .is_some_and(|version_id| {
+            !version_id.is_empty() && version_id.chars().all(|c| c.is_ascii_alphanumeric())
+        })
 }
 
 fn should_filter_entity(spec: &Spec, name: &str, options: &ClientInitResponseOptions) -> bool {
