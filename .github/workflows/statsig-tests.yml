@@ -10,7 +10,8 @@ env:
 
 jobs:
   run-bindings-tests:
-    timeout-minutes: 15
+    # Rust builds and runs the suite twice, with and without zstd.
+    timeout-minutes: ${{ matrix.lang == 'rust' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:

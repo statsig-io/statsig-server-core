@@ -3716,3 +3716,26 @@ mod id_list_source_tests;
 #[cfg(test)]
 #[path = "statsig_id_list_recovery_tests.rs"]
 mod id_list_recovery_tests;
+
+impl Statsig {
+    /// For the HTTP queue, `retainedBytes` is a conservative wire-size estimate for
+    /// pending exposures. Once drained, batches retain their exact serialized event
+    /// bytes through retries and in-flight delivery. The count excludes HTTP envelopes.
+    pub fn get_delivery_queue_stats(&self) -> serde_json::Value {
+        self.event_logger.delivery_queue_stats()
+    }
+    pub async fn flush_diagnostics(&self, timeout: Duration) -> Result<(), StatsigErr> {
+        self.ensure_background_tasks_running();
+        match tokio::time::timeout(
+            timeout,
+            self.event_logger.flush_observed_http(&self.statsig_runtime),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(StatsigErr::LogEventError(
+                "HTTP queue flush deadline expired".into(),
+            )),
+        }
+    }
+}

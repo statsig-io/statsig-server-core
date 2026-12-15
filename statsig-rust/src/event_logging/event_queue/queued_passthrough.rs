@@ -20,3 +20,19 @@ impl EnqueueOperation for EnqueuePassthroughOp {
         QueuedEvent::Passthrough(self.event)
     }
 }
+
+// Separate internal provenance; custom event names never select the diagnostic route.
+pub struct EnqueueDiagnosticOp {
+    pub event: StatsigEventInternal,
+}
+impl EnqueueOperation for EnqueueDiagnosticOp {
+    fn is_sdk_diagnostic(&self) -> bool {
+        true
+    }
+    fn as_exposure(&self) -> Option<&impl QueuedExposure<'_>> {
+        None::<&EnqueueGateExpoOp>
+    }
+    fn into_queued_event(self, _: EvtSamplingDecision) -> QueuedEvent {
+        QueuedEvent::Passthrough(self.event)
+    }
+}

@@ -2,7 +2,7 @@ use super::api_call_diagnostics::ApiCallDiagnostics;
 use super::diagnostics_utils::DiagnosticsUtils;
 use super::marker::{KeyType, Marker};
 
-use crate::event_logging::event_queue::queued_passthrough::EnqueuePassthroughOp;
+use crate::event_logging::event_queue::queued_passthrough::EnqueueDiagnosticOp;
 use crate::event_logging::statsig_event_internal::StatsigEventInternal;
 use crate::global_configs::{GlobalConfigs, MAX_SAMPLING_RATE};
 
@@ -118,7 +118,7 @@ impl Diagnostics {
             return;
         };
 
-        self.event_logger.enqueue(EnqueuePassthroughOp {
+        self.event_logger.enqueue(EnqueueDiagnosticOp {
             event: StatsigEventInternal::new_diagnostic_event(metadata),
         });
     }
@@ -130,7 +130,7 @@ impl Diagnostics {
             return;
         };
 
-        self.event_logger.enqueue(EnqueuePassthroughOp {
+        self.event_logger.enqueue(EnqueueDiagnosticOp {
             event: StatsigEventInternal::new_diagnostic_event(metadata),
         });
     }

@@ -62,19 +62,15 @@ impl SpecsSource {
 
 impl fmt::Display for SpecsSource {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let s = match self {
-            SpecsSource::Adapter(name) => {
-                let type_name = format!("Adapter({name})");
-                type_name
-            }
-            SpecsSource::Uninitialized => "Uninitialized".to_string(),
-            SpecsSource::NoValues => "NoValues".to_string(),
-            SpecsSource::Error => "Error".to_string(),
-            SpecsSource::Loading => "Loading".to_string(),
-            SpecsSource::Network => "Network".to_string(),
-            SpecsSource::Bootstrap => "Bootstrap".to_string(),
-        };
-        write!(f, "{s}")
+        match self {
+            SpecsSource::Adapter(name) => write!(f, "Adapter({name})"),
+            SpecsSource::Uninitialized => f.write_str("Uninitialized"),
+            SpecsSource::NoValues => f.write_str("NoValues"),
+            SpecsSource::Error => f.write_str("Error"),
+            SpecsSource::Loading => f.write_str("Loading"),
+            SpecsSource::Network => f.write_str("Network"),
+            SpecsSource::Bootstrap => f.write_str("Bootstrap"),
+        }
     }
 }
 

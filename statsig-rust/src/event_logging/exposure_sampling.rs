@@ -136,12 +136,7 @@ impl ExposureSampling {
 
     fn should_dedupe_exposure(&self, sampling_key: &ExposureSamplingKey) -> bool {
         let mut dedupe_set = write_lock_or_return!(TAG, self.exposure_dedupe_set, false);
-        if dedupe_set.get(sampling_key).is_some() {
-            return true;
-        }
-
-        dedupe_set.put(sampling_key.clone(), ());
-        false
+        dedupe_set.put(sampling_key.clone(), ()).is_some()
     }
 
     fn should_sample_based_on_evaluation(
