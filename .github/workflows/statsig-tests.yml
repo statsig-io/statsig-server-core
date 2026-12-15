@@ -101,6 +101,19 @@ jobs:
       - name: Run Tests
         run: ./tore test ${{ matrix.lang }} --no-docker --arch x86_64 --os debian
 
+      # The local receiver decodes the SDK's zstd-compressed HTTP diagnostics.
+      - name: '[Node] Set up Node 22 for native adapter tests'
+        if: matrix.lang == 'node'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: '[Node] Run native exposure adapter tests'
+        if: matrix.lang == 'node'
+        env:
+          STATSIG_RUNNING_TESTS: '1'
+        run: node --test examples/byo-exposure/native.test.mjs
+
       - name: '[Python] Run Celery Prefork Integration'
         if: matrix.lang == 'python'
         working-directory: statsig-pyo3

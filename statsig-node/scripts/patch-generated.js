@@ -7,7 +7,7 @@ const generatedFileFullPath = path.resolve(__dirname, '..', GENERATED_FILE);
 
 FILES_TO_APPEND.forEach((filePath) => {
   const fullPath = path.resolve(__dirname, '..', filePath);
-  let header = `// ---- Manually defined typing section ----- \n`;
+  let header = `// ---- Manually defined typing section -----\n`;
   if (fs.existsSync(fullPath)) {
     let content = fs.readFileSync(fullPath, 'utf8');
     content = content.replace(

@@ -124,3 +124,24 @@ Bindings
 ## Community
 
 If you need any assitance or just have a question, feel free to reach out to us on [Slack](https://statsig.com/community?ref=gh_server_core).
+
+## Experimental exposure adapter
+
+Resolve the adapter's `send` promise with exactly `{ accepted: true }` after
+accepting the entire batch. Extra properties, including a destination receipt ID,
+cause a retry. A retry can deliver the same record again. Use its `deliveryId`
+to deduplicate. Every callback promise must settle. Set a timeout on destination
+I/O. With bounded callback recovery, one expired callback can overlap a fresh
+batch. If both callbacks stay blocked, delivery cannot make progress.
+
+The SDK sends up to 100 records per batch and attempts delivery up to three
+times, waiting 100 ms and then 200 ms between rejected attempts. These limits
+are fixed for the experimental adapter. A callback timeout is separate from a
+rejection.
+
+The default HTTP queue drops the incoming event when full. Existing events and
+in-flight retries keep their reservations.
+
+With the HTTP queue optimization, `retainedBytes` includes a conservative wire-size
+reservation for queued exposures. Drained, retrying, and in-flight events use
+their serialized sizes. HTTP envelope bytes are excluded.

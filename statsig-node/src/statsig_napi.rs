@@ -101,8 +101,10 @@ impl StatsigNapiInternal {
         }
     }
 
-    #[napi]
-    pub async fn shutdown(&self, timeout_ms: Option<u32>) -> StatsigResult {
+    #[napi(ts_return_type = "Promise<StatsigResult>")]
+    pub fn shutdown(&self, env: Env, timeout_ms: Option<u32>) -> napi::Result<JsObject> {
+        // Seal on the JS invocation, before returning the Promise to the caller.
+        self.inner.seal_exposure_delivery();
         let obs_client = match self
             .observability_client
             .try_lock_for(Duration::from_secs(5))
@@ -113,17 +115,55 @@ impl StatsigNapiInternal {
                 None
             }
         };
-
+        let inner = self.inner.clone();
         let timeout = Duration::from_millis(timeout_ms.unwrap_or(3000) as u64);
-        let result = match self.inner.shutdown_with_timeout(timeout).await {
-            Ok(_) => StatsigResult::success(),
-            Err(e) => StatsigResult::error(e.to_string()),
-        };
+        #[allow(deprecated)]
+        env.execute_tokio_future(
+            async move {
+                let result = match inner.shutdown_with_timeout(timeout).await {
+                    Ok(_) => StatsigResult::success(),
+                    Err(e) => StatsigResult::error(e.to_string()),
+                };
+                drop(obs_client);
+                Ok(result)
+            },
+            |_, result| Ok(result),
+        )
+    }
 
-        // held until the shutdown is complete
-        drop(obs_client);
+    /// Experimental snapshot of HTTP and adapter queue counters.
+    #[napi(ts_return_type = "DeliveryQueueStats")]
+    pub fn get_delivery_queue_stats(&self) -> Value {
+        self.inner.get_delivery_queue_stats()
+    }
 
-        result
+    /// Experimental. Flushes HTTP events, including customer events when using default delivery.
+    #[napi]
+    pub async fn flush_diagnostics(&self, timeout_ms: Option<u32>) -> StatsigResult {
+        match self
+            .inner
+            .flush_diagnostics(Duration::from_millis(timeout_ms.unwrap_or(3000) as u64))
+            .await
+        {
+            Ok(()) => StatsigResult::success(),
+            Err(error) => StatsigResult::error(error.to_string()),
+        }
+    }
+
+    /// Experimental snapshot of adapter delivery counters.
+    #[napi(ts_return_type = "ExposureDeliveryStats | null")]
+    pub fn get_exposure_delivery_stats(&self) -> Value {
+        self.inner.get_exposure_delivery_stats()
+    }
+
+    /// Experimental flush of pending exposure adapter records.
+    #[napi(ts_return_type = "Promise<ExposureFlushResult>")]
+    pub fn flush_exposures(&self, env: Env, timeout_ms: Option<u32>) -> napi::Result<JsObject> {
+        let future = self
+            .inner
+            .flush_exposures(Duration::from_millis(timeout_ms.unwrap_or(3000) as u64));
+        #[allow(deprecated)]
+        env.execute_tokio_future(async move { Ok(future.await) }, |_, value| Ok(value))
     }
 
     #[napi]
