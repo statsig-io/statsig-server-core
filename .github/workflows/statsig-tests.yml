@@ -108,6 +108,19 @@ jobs:
           STATSIG_RUN_CELERY_PREFORK_TESTS: '1'
         run: python3 -m pytest --capture=no -v tests/integration/celery_prefork
 
+      - name: '[Python] Set up Python 3.10 for wheel import check'
+        if: matrix.lang == 'python'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.10'
+
+      - name: '[Python] Import wheel with older typing_extensions'
+        if: matrix.lang == 'python'
+        run: |
+          python -m venv "$RUNNER_TEMP/byo-import"
+          "$RUNNER_TEMP/byo-import/bin/python" -m pip install target/wheels/statsig_python_core*.whl typing_extensions==3.10.0.2
+          "$RUNNER_TEMP/byo-import/bin/python" -I -c "from statsig_python_core import Statsig, StatsigOptions"
+
       - name: Upload Artifacts
         if: matrix.lang == 'rust'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

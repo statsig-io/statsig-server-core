@@ -148,6 +148,15 @@ impl StatsigBasePy {
         })
     }
 
+    /// Experimental delivery counters for the exposure adapter, or None for default HTTP delivery.
+    pub fn get_exposure_delivery_stats(&self, py: Python) -> PyResult<Option<Py<PyDict>>> {
+        let stats = self.inner.get_exposure_delivery_stats();
+        if stats.is_null() {
+            return Ok(None);
+        }
+        json_string_to_py_dict(py, &stats.to_string()).map(Some)
+    }
+
     pub fn flush_events(&self, py: Python) -> PyResult<Py<PyAny>> {
         let (completion_event, event_clone) = get_completion_event(py)?;
 
@@ -176,6 +185,9 @@ impl StatsigBasePy {
     pub fn shutdown(&self, py: Python) -> PyResult<Py<PyAny>> {
         let (completion_event, event_clone) = get_completion_event(py)?;
 
+        if self.inner.options.exposure_adapter.is_some() {
+            self.inner.seal_exposure_delivery();
+        }
         let inst = self.inner.clone();
         let obs_client = match self
             .observability_client

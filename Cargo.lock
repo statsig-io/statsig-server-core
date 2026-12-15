@@ -3106,6 +3106,7 @@ version = "0.24.5-rc.2612152146"
 dependencies = [
  "async-trait",
  "lazy_static",
+ "libc",
  "parking_lot",
  "pyo3",
  "pyo3-stub-gen",
@@ -3113,6 +3114,7 @@ dependencies = [
  "serde",
  "serde_json",
  "statsig-rust",
+ "tokio",
 ]
 
 [[package]]
