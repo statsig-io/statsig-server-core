@@ -26,7 +26,7 @@ exclude = [
 [workspace.package]
 edition = "2021"
 license = "ISC"
-version = "0.24.5-rc.2612152146"
+version = "0.24.5-beta.2612160203"
 homepage = "https://statsig.com/"
 authors = ["Statsig"]
 readme = "README.md"

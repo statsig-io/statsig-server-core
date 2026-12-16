@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <StatsigVersion>0.24.5-rc.2612152146</StatsigVersion>
+    <StatsigVersion>0.24.5-beta.2612160203</StatsigVersion>
     <PackageLicenseExpression>ISC</PackageLicenseExpression>
   </PropertyGroup>
 </Project>
