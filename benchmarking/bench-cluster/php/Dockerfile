@@ -1,13 +1,10 @@
 FROM composer:2.8.12@sha256:5248900ab8b5f7f880c2d62180e40960cd87f60149ec9a1abfd62ac72a02577c AS composer
 
-# Preserve the PHP 7.4 benchmark baseline. Bullseye is archived; this is
-# legacy compatibility coverage, not a security-supported runtime.
-FROM php:7.4.33-cli-bullseye@sha256:620a6b9f4d4feef2210026172570465e9d0c1de79766418d3affd09190a7fda5
+# Security-supported PHP runtime. PHP 7.4 compatibility is covered by the
+# verification containers in cli/src/docker/verification-containers.
+FROM php:8.4.28-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
 
-# The final PHP image predates the archive: no package downgrades or relaxed
-# signature/expiry checks are needed when installing from its signed index.
-RUN printf 'deb http://archive.debian.org/debian bullseye main\n' > /etc/apt/sources.list \
-    && apt-get update \
+RUN apt-get update \
     && apt-get install -y --no-install-recommends unzip libzip-dev libffi-dev \
     && rm -rf /var/lib/apt/lists/*
 RUN docker-php-ext-install zip ffi
