@@ -52,7 +52,7 @@ uaparser = "0.6.4"
 uuid = { version = "1.10.0", features = ["v4", "fast-rng"] }
 zstd = { version = "0.13.2", features = ["zdict_builder"] }
 tonic = "0.14"
-brotli = "8.0.2"
+brotli = "9.1"
 bytes = "1.7.0"
 prost = { version = "0.14", features = ["derive"] }
 memmap2 = "0.9"
