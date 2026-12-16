@@ -1,69 +1,78 @@
 import { buildFfiHelper } from '@/utils/ffi_utils.js';
 import { BASE_DIR } from '@/utils/file_utils.js';
+import { setGitHubOutput } from '@/utils/git_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
-import { StdioOptions, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
+import { existsSync, renameSync } from 'fs';
+import path from 'path';
 
 import { BuilderOptions } from './builder-options.js';
 
 const NIF_VERSION = 'nif-2.15';
+// Cargo names the library per platform; Rustler expects the renamed file to end in .so.
+const BUILT_LIBRARY_NAMES = [
+  'statsig_elixir.dll',
+  'libstatsig_elixir.dylib',
+  'libstatsig_elixir.so',
+];
+
 export function buildElixir(options: BuilderOptions) {
   options.subProject = 'statsig_elixir';
-  let RUSTFLAGS = '';
-  if (options.os == 'windows') {
-    // RUSTFLAGS = 'RUSTFLAGS="-C target-cpu=native"';
-  } else {
-    RUSTFLAGS = 'RUSTFLAGS="-C target-feature=-crt-static"';
+  const env = { ...process.env };
+  if (options.os != 'windows') {
+    env.RUSTFLAGS = '-C target-feature=-crt-static';
   }
 
-  let buildcommand = `${RUSTFLAGS} cargo build --release -p statsig_elixir --target-dir target/${options.target}`;
-  execAndLogSync(buildcommand);
+  execAndLogSync(
+    'cargo',
+    [
+      'build',
+      '--release',
+      '-p',
+      'statsig_elixir',
+      '--target-dir',
+      `target/${options.target}`,
+    ],
+    { env },
+  );
 
-  let binPath = `target/${options.target}/release`;
-  let isGHAction = process.env.GH_APP_ID != null;
-  let version = execAndLogSync(
-    'cd statsig-rust && cargo pkgid | cut -d# -f2 | cut -d@ -f2',
-    'pipe',
-  ).trim();
+  const binPath = path.join(BASE_DIR, `target/${options.target}/release`);
+  const isGHAction = process.env.GH_APP_ID != null;
   if (isGHAction) {
-    let renamedFile = `libstatsig_elixir-v${version}-${NIF_VERSION}-${options.target}.so`; // This is deliberately done, we need .so for Rustler
-    let commandForDylib = `mv **/**/release/libstatsig_elixir.dylib ${binPath}/${renamedFile}`;
-    let commandForSo = `mv **/**/release/libstatsig_elixir.so ${binPath}/${renamedFile}`;
-    let commandForDll = `mv target/${options.target}/release/**_elixir.dll ${binPath}/${renamedFile}`;
+    const version = getStatsigRustVersion();
+    const renamedFile = `libstatsig_elixir-v${version}-${NIF_VERSION}-${options.target}.so`; // This is deliberately done, we need .so for Rustler
     Log.stepBegin('Rename binary file');
-    try {
-      execAndLogSync(commandForDll);
-      execAndLogSync(`echo "file-name=${renamedFile}" >> $GITHUB_OUTPUT`);
-      execAndLogSync(
-        `echo "file-name=${renamedFile}" >> "$(cygpath -u "$GITHUB_OUTPUT")"`,
-      );
-      execAndLogSync(`echo "file-name=${renamedFile}" >> "$GITHUB_OUTPUT"`);
-      execAndLogSync(`echo $GITHUB_OUTPUT`);
-    } catch (e) {
-      console.warn('Skip get dylib file ready: ' + e);
+    for (const name of BUILT_LIBRARY_NAMES) {
+      const builtPath = path.join(binPath, name);
+      if (!existsSync(builtPath)) {
+        console.warn(`Skip ${name}: not found in ${binPath}`);
+        continue;
+      }
+      Log.stepProgress(`mv ${builtPath} ${renamedFile}`);
+      renameSync(builtPath, path.join(binPath, renamedFile));
+      setGitHubOutput('file-name', renamedFile);
     }
-    try {
-      execAndLogSync(commandForDylib);
-      execAndLogSync(`echo "file-name=${renamedFile}" >> $GITHUB_OUTPUT`);
-    } catch (e) {
-      console.warn('Skip get dylib file ready: ' + e);
-    }
-    try {
-      execSync(commandForSo, { cwd: BASE_DIR, stdio: 'inherit' });
-      execAndLogSync(`echo "file-name=${renamedFile}" >> "$GITHUB_OUTPUT"`);
-    } catch (e) {
-      console.warn('Skip get so file ready: ' + e);
-    }
-    console.log('after moved listing path files');
     Log.stepEnd('Rename binary file');
   }
 
   Log.stepEnd(`Built statsig-elixir`);
 }
 
+// Equivalent of `cargo pkgid | cut -d# -f2 | cut -d@ -f2`.
+function getStatsigRustVersion(): string {
+  const pkgid = execFileSync('cargo', ['pkgid'], {
+    cwd: path.join(BASE_DIR, 'statsig-rust'),
+  })
+    .toString()
+    .trim();
+  return pkgid.split('#').pop()!.split('@').pop()!;
+}
+
 function execAndLogSync(
-  command: string,
-  stdio: StdioOptions = 'inherit',
-): string {
-  Log.stepProgress(command);
-  return execSync(command, { cwd: BASE_DIR, stdio: stdio })?.toString();
+  file: string,
+  args: string[],
+  opts: { env?: NodeJS.ProcessEnv } = {},
+) {
+  Log.stepProgress(`${file} ${args.join(' ')}`);
+  execFileSync(file, args, { cwd: BASE_DIR, stdio: 'inherit', env: opts.env });
 }

@@ -11,7 +11,7 @@ import { BASE_DIR, getRootedPath } from '@/utils/file_utils.js';
 import { generateSvgChart } from '@/utils/svg_chart_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
 import { execSync } from 'child_process';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 
 import { CommandBase } from './command_base.js';
@@ -116,9 +116,13 @@ function pollContainer(containerId: string) {
       Log.stepBegin('Stats Poll');
 
       try {
-        const stats = execSync(
-          `docker stats --no-stream --format "{{.CPUPerc}},{{.MemUsage}}" ${containerId}`,
-        )
+        const stats = execFileSync('docker', [
+          'stats',
+          '--no-stream',
+          '--format',
+          '{{.CPUPerc}},{{.MemUsage}}',
+          containerId,
+        ])
           .toString()
           .trim();
 

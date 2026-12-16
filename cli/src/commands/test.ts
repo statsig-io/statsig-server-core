@@ -8,7 +8,7 @@ import {
 } from "@/utils/docker_utils.js";
 import { BASE_DIR } from "@/utils/file_utils.js";
 import { Log } from "@/utils/terminal_utils.js";
-import { execSync } from "child_process";
+import { execFileSync, execSync } from "child_process";
 
 import { CommandBase } from "./command_base.js";
 
@@ -178,7 +178,7 @@ function runTests(lang: string, options: Options) {
 
   const defaultFilter = DEFAULT_FILTER[lang] ?? "";
 
-  let command =
+  const command =
     sdkBuildCommand +
     TEST_COMMANDS[lang] +
     " " +
@@ -186,31 +186,41 @@ function runTests(lang: string, options: Options) {
 
   Log.title(`Running tests for ${lang}`);
   process.env.STATSIG_RUNNING_TESTS = "1";
-  const dockerCommand = [
-    "docker run --rm",
-    `--platform ${docker}`,
-    `-v "${BASE_DIR}":/app`,
-    `-v "/tmp:/tmp"`,
-    `-v "/tmp/statsig-server-core/cargo-registry:/usr/local/cargo/registry"`,
-    `-e RUST_BACKTRACE=1`,
-    `-e FORCE_COLOR=true`,
-    `-e STATSIG_RUNNING_TESTS=1`,
-    `-e test_api_key=${process.env.test_api_key}`,
-    dockerImageTag,
-    `"cd /app && ${command}"`, // && while true; do sleep 1000; done
-  ].join(" ");
+  const env = { ...process.env, RUST_BACKTRACE: "1", FORCE_COLOR: "true" };
 
   if (isLinux(options.os) && options.docker) {
+    // The test image's entrypoint is `sh -c`, so the last argument runs inside the container.
+    // `-e test_api_key` copies the key from the environment, keeping it off the logged command line.
+    const dockerArgs = [
+      "run",
+      "--rm",
+      "--platform",
+      docker,
+      "-v",
+      `${BASE_DIR}:/app`,
+      "-v",
+      "/tmp:/tmp",
+      "-v",
+      "/tmp/statsig-server-core/cargo-registry:/usr/local/cargo/registry",
+      "-e",
+      "RUST_BACKTRACE=1",
+      "-e",
+      "FORCE_COLOR=true",
+      "-e",
+      "STATSIG_RUNNING_TESTS=1",
+      "-e",
+      "test_api_key",
+      dockerImageTag,
+      `cd /app && ${command}`, // && while true; do sleep 1000; done
+    ];
     Log.stepBegin(`Executing docker command for ${lang}`);
-    command = dockerCommand;
-  } else {
-    Log.stepBegin(`Executing command for ${lang}`);
+    Log.stepProgress(`docker ${dockerArgs.join(" ")}`);
+    execFileSync("docker", dockerArgs, { cwd: BASE_DIR, stdio: "inherit", env });
+    return;
   }
+
+  Log.stepBegin(`Executing command for ${lang}`);
   Log.stepProgress(`${command}`);
 
-  execSync(command, {
-    cwd: BASE_DIR,
-    stdio: "inherit",
-    env: { ...process.env, RUST_BACKTRACE: "1", FORCE_COLOR: "true" },
-  });
+  execSync(command, { cwd: BASE_DIR, stdio: "inherit", env });
 }
