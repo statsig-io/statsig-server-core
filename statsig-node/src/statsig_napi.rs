@@ -74,12 +74,21 @@ impl StatsigNapiInternal {
 
             statsig_metadata_napi::update_statsig_metadata(Some(env));
 
-            let (inner_opts, obs_client) = options
-                .map(|opts| opts.safe_convert_to_inner())
-                .unwrap_or((None, None));
+            let mut builder = StatsigActual::builder(sdk_key);
+            let mut obs_client = None;
+            if let Some(mut opts) = options {
+                if let Some(adapter) = opts.exposure_adapter.take() {
+                    builder = builder.exposure_adapter(Arc::new(adapter));
+                }
+                let (inner_opts, client) = opts.safe_convert_to_inner();
+                if let Some(inner_opts) = inner_opts {
+                    builder = builder.options(inner_opts);
+                }
+                obs_client = client;
+            }
 
             Self {
-                inner: Arc::new(StatsigActual::new(&sdk_key, inner_opts)),
+                inner: Arc::new(builder.build()),
                 observability_client: Mutex::new(obs_client),
             }
         })

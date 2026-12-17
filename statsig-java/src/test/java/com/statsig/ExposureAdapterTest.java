@@ -111,13 +111,15 @@ public class ExposureAdapterTest {
     }
     assertFalse(records.toString().contains("private-marker"));
     assertFalse(records.toString().contains("suppressed"));
-    assertTrue(
+    assertEquals(
+        1,
         records.stream()
-            .anyMatch(
+            .filter(
                 r ->
                     "event".equals(r.getString("kind"))
                         && "statsig::diagnostics".equals(r.getString("eventName"))
-                        && "customer-value".equals(r.getString("value"))));
+                        && "customer-value".equals(r.getString("value")))
+            .count());
     assertFalse(httpEvents.isEmpty());
     assertTrue(
         httpEvents.stream()

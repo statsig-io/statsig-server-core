@@ -27,6 +27,7 @@ use crate::event_logging::event_queue::queued_passthrough::EnqueuePassthroughOp;
 use crate::event_logging::statsig_event_internal::StatsigEventInternal;
 use crate::event_logging_adapter::EventLoggingAdapter;
 use crate::event_logging_adapter::StatsigHttpEventLoggingAdapter;
+use crate::exposure_delivery::ExposureAdapter;
 use crate::gcir::gcir_formatter::GCIRFormatter;
 use crate::gcir::target_app_id_utils::select_app_id_for_gcir;
 use crate::hashing::HashUtil;
@@ -274,8 +275,55 @@ impl Drop for Statsig {
     }
 }
 
+/// Configures a client before initialization. Options and delivery can be set in either order.
+#[must_use]
+pub struct StatsigBuilder {
+    sdk_key: String,
+    options: Option<Arc<StatsigOptions>>,
+    exposure_adapter: Option<Arc<dyn ExposureAdapter>>,
+}
+
+impl StatsigBuilder {
+    /// Sets the SDK options without changing the delivery adapter.
+    pub fn options(mut self, options: impl Into<Arc<StatsigOptions>>) -> Self {
+        self.options = Some(options.into());
+        self
+    }
+
+    /// Routes exposures and custom events to the adapter. Diagnostics retain their normal route.
+    pub fn exposure_adapter(mut self, adapter: Arc<dyn ExposureAdapter>) -> Self {
+        self.exposure_adapter = Some(adapter);
+        self
+    }
+
+    /// Creates the client. Call [`Statsig::initialize`] before evaluating.
+    #[must_use]
+    pub fn build(self) -> Statsig {
+        Statsig::from_builder(self)
+    }
+}
+
 impl Statsig {
+    /// Starts building a client with default HTTP delivery.
+    pub fn builder(sdk_key: impl Into<String>) -> StatsigBuilder {
+        StatsigBuilder {
+            sdk_key: sdk_key.into(),
+            options: None,
+            exposure_adapter: None,
+        }
+    }
+
     pub fn new(sdk_key: &str, options: Option<Arc<StatsigOptions>>) -> Self {
+        StatsigBuilder {
+            options,
+            ..Self::builder(sdk_key)
+        }
+        .build()
+    }
+
+    fn from_builder(builder: StatsigBuilder) -> Self {
+        let sdk_key = builder.sdk_key.as_str();
+        let options = builder.options;
         let statsig_runtime = StatsigRuntime::get_runtime();
         let options = options.map(|o| o.validate_and_fix()).unwrap_or_default();
         let (options, shared_data_store) = if let Some(data_store) = &options.data_store {
@@ -305,8 +353,13 @@ impl Statsig {
             None => Some(Arc::new(StatsigLocalOverrideAdapter::new()) as Arc<dyn OverrideAdapter>),
         };
 
-        let event_logger =
-            EventLogger::new(sdk_key, &options, &event_logging_adapter, &statsig_runtime);
+        let event_logger = EventLogger::new_internal(
+            sdk_key,
+            &options,
+            &event_logging_adapter,
+            &statsig_runtime,
+            builder.exposure_adapter,
+        );
 
         let diagnostics = Arc::new(Diagnostics::new(event_logger.clone(), sdk_key));
         let api_call_diagnostics = diagnostics.api_call_diagnostics();
@@ -354,7 +407,7 @@ impl Statsig {
             CONSOLE_CAPTURE_REGISTRY.get_for_instance(sdk_key, &options, &environment);
 
         Statsig {
-            sdk_key: sdk_key.to_string(),
+            sdk_key: builder.sdk_key,
             options,
             shared_data_store,
             hashing,
@@ -3785,7 +3838,6 @@ impl Statsig {
 #[cfg(test)]
 mod exposure_shutdown_tests {
     use super::*;
-    use crate::exposure_delivery::ExposureAdapter;
 
     #[tokio::test]
     async fn dropping_sdk_releases_route_and_unresolved_adapter_on_shared_runtime() {
@@ -3806,13 +3858,9 @@ mod exposure_shutdown_tests {
         }
 
         let adapter = Arc::new(Never(tokio::sync::Notify::new()));
-        let sdk = Statsig::new(
-            "secret-test",
-            Some(Arc::new(StatsigOptions {
-                exposure_adapter: Some(adapter.clone()),
-                ..Default::default()
-            })),
-        );
+        let sdk = Statsig::builder("secret-test")
+            .exposure_adapter(adapter.clone())
+            .build();
         let route = Arc::downgrade(sdk.event_logger.exposure_delivery.as_ref().unwrap());
         sdk.log_event(&StatsigUser::with_user_id("user"), "event", None, None);
         tokio::time::timeout(Duration::from_secs(2), adapter.0.notified())

@@ -146,13 +146,22 @@ impl EventLogger {
         event_logging_adapter: &Arc<dyn EventLoggingAdapter>,
         statsig_rt: &Arc<StatsigRuntime>,
     ) -> Arc<Self> {
+        Self::new_internal(sdk_key, options, event_logging_adapter, statsig_rt, None)
+    }
+
+    pub(crate) fn new_internal(
+        sdk_key: &str,
+        options: &Arc<StatsigOptions>,
+        event_logging_adapter: &Arc<dyn EventLoggingAdapter>,
+        statsig_rt: &Arc<StatsigRuntime>,
+        exposure_adapter: Option<Arc<dyn crate::exposure_delivery::ExposureAdapter>>,
+    ) -> Arc<Self> {
         let me = Arc::new(Self {
             http_stats: HttpRouteStats::default(),
             observed_http_flush: arc_swap::ArcSwap::from_pointee(HttpFlushGeneration::default()),
-            exposure_delivery: options
-                .exposure_adapter
-                .as_ref()
-                .map(|a| crate::exposure_delivery::ExposureDelivery::new(a.clone(), statsig_rt)),
+            exposure_delivery: exposure_adapter.map(|adapter| {
+                crate::exposure_delivery::ExposureDelivery::new(adapter, statsig_rt)
+            }),
             queue: EventQueue::new(
                 options
                     .event_logging_max_queue_size

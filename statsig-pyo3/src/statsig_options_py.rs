@@ -403,11 +403,6 @@ fn create_inner_statsig_options(
     }
 
     StatsigOptions {
-        exposure_adapter: opts.exposure_adapter.map(|callback| {
-            Arc::new(crate::exposure_adapter_py::PythonExposureAdapter::new(
-                callback,
-            )) as Arc<dyn statsig_rust::exposure_delivery::ExposureAdapter>
-        }),
         specs_url: opts.specs_url.clone(),
         specs_adapter: None,
         specs_sync_interval_ms: opts.specs_sync_interval_ms,

@@ -163,7 +163,6 @@ impl From<StatsigOptionsData> for StatsigOptions {
             enable_id_lists: data.enable_id_lists,
             environment: data.environment,
             event_logging_adapter,
-            exposure_adapter: None,
             #[allow(deprecated)]
             event_logging_flush_interval_ms: None, // Deprecated
             event_logging_max_pending_batch_queue_size,

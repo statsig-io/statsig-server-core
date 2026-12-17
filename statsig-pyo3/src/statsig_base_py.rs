@@ -1,3 +1,4 @@
+use crate::exposure_adapter_py::PythonExposureAdapter;
 use crate::pyo_utils::py_dict_to_json_value_map;
 use crate::raw_evaluation_compat_py::{
     raw_dynamic_config_to_py_dict, raw_experiment_to_py_dict, raw_gate_to_py_dict,
@@ -42,6 +43,7 @@ const TAG: &str = stringify!(StatsigBasePy);
 #[pyclass(module = "statsig_python_core", subclass)]
 pub struct StatsigBasePy {
     inner: Arc<Statsig>,
+    has_exposure_adapter: bool,
     observability_client: Mutex<Option<Arc<dyn ObservabilityClient>>>,
 }
 
@@ -51,10 +53,23 @@ impl StatsigBasePy {
     #[new]
     #[pyo3(signature = (sdk_key, options=None))]
     pub fn new(sdk_key: &str, options: Option<StatsigOptionsPy>, py: Python) -> Self {
+        let mut builder = Statsig::builder(sdk_key);
+        let mut options = options;
+        let callback = options
+            .as_mut()
+            .and_then(|opts| opts.exposure_adapter.take());
+        let has_exposure_adapter = callback.is_some();
+        if let Some(callback) = callback {
+            builder = builder.exposure_adapter(Arc::new(PythonExposureAdapter::new(callback)));
+        }
         let (opts, ob_client) = safe_convert_to_statsig_options(py, options);
+        if let Some(opts) = opts {
+            builder = builder.options(opts);
+        }
 
         Self {
-            inner: Arc::new(Statsig::new(sdk_key, opts.map(Arc::new))),
+            inner: Arc::new(builder.build()),
+            has_exposure_adapter,
             observability_client: Mutex::new(ob_client),
         }
     }
@@ -185,7 +200,7 @@ impl StatsigBasePy {
     pub fn shutdown(&self, py: Python) -> PyResult<Py<PyAny>> {
         let (completion_event, event_clone) = get_completion_event(py)?;
 
-        if self.inner.options.exposure_adapter.is_some() {
+        if self.has_exposure_adapter {
             self.inner.seal_exposure_delivery();
         }
         let inst = self.inner.clone();
