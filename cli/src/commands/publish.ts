@@ -11,6 +11,7 @@ import {
   getWorkflowRunArtifacts,
 } from '@/utils/octokit_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
+import { validateWindowsFfiArtifacts } from '@/utils/ffi_utils.js';
 import { getRootVersion } from '@/utils/toml_utils.js';
 
 import { CommandBase, OptionConfig } from './command_base.js';
@@ -118,6 +119,7 @@ export class Publish extends CommandBase {
       unzipFiles(zipFiles, options.workingDir);
     }
 
+    validateWindowsFfiArtifacts(options.workingDir, options.package);
     await PUBLISHERS[options.package](options);
 
     Log.conclusion(`Successfully published ${options.package}`);

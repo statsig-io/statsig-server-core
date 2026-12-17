@@ -431,6 +431,15 @@ function filterArtifact(artifact: GHArtifact, options: { package: string }) {
     return true;
   }
 
+  // Windows Java and .NET builds also upload copies of the same DLL.
+  // Stage one source per target using the FFI names expected by NuGet.
+  if (
+    (options.package === 'java' || options.package === 'dotnet') &&
+    artifact.name.startsWith('windows-')
+  ) {
+    return artifact.name.endsWith('-ffi');
+  }
+
   if (artifact.name.endsWith(options.package)) {
     return true;
   }

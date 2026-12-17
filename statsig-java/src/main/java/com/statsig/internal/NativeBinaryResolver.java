@@ -69,7 +69,7 @@ public class NativeBinaryResolver {
     String osName = NativeBinaryResolver.osName;
     String arch = NativeBinaryResolver.normalizedArch;
     try {
-      URL resource = NativeBinaryResolver.findLibraryResource();
+      URL resource = findLibraryResource(Statsig.class.getClassLoader());
 
       if (resource == null) {
         OutputLogger.logError(
@@ -131,8 +131,7 @@ public class NativeBinaryResolver {
     }
   }
 
-  private static URL findLibraryResource() {
-    ClassLoader cl = Statsig.class.getClassLoader();
+  static URL findLibraryResource(ClassLoader cl) {
     URL resource = null;
 
     String platform = genDetectedPlatform();
@@ -141,6 +140,11 @@ public class NativeBinaryResolver {
     if (platform != null && libName != null) {
       String resourcePath = "native/" + platform + "/" + libName;
       resource = cl.getResource(resourcePath);
+      // Keep custom resource paths first. A 32-bit Windows JVM typically reports
+      // x86, while the published classifier uses Rust's i686 target name.
+      if (resource == null && osName.startsWith("windows") && isWindowsX86Alias(normalizedArch)) {
+        resource = cl.getResource("native/i686-pc-windows-msvc/" + libName);
+      }
     }
 
     return resource;
@@ -190,7 +194,8 @@ public class NativeBinaryResolver {
       String dependencyName = isMusl() ? "unknown-linux-musl" : "unknown-linux-gnu";
       addDepStringToError(message, "Linux", arch, dependencyName);
     } else if (normalizedOsName.contains("win")) {
-      addDepStringToError(message, "Windows", arch, "pc-windows-msvc");
+      addDepStringToError(
+          message, "Windows", isWindowsX86Alias(arch) ? "i686" : arch, "pc-windows-msvc");
     } else {
       message.append(String.format("Unsupported OS: %s. Check your environment.\n", osName));
     }
@@ -236,6 +241,10 @@ public class NativeBinaryResolver {
       return normalizedArch + "-unknown-linux-gnu";
     }
     return null;
+  }
+
+  private static boolean isWindowsX86Alias(String arch) {
+    return "x86".equals(arch) || "ia32".equals(arch) || arch.matches("i[345]86");
   }
 
   private static String normalizeArch() {

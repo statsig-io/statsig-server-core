@@ -25,8 +25,19 @@ export function buildDotnet(options: BuilderOptions) {
   Log.title(`Building statsig-dotnet`);
 
   options.release = true; // default to true
-  buildFfiHelper(options);
+  const windowsDll = buildFfiHelper(options);
   Log.stepEnd(`Built statsig-dotnet`);
+
+  if (windowsDll) {
+    // Stage only the selected Windows runtime, even after a multi-target build.
+    const rid = TARGET_MAPPING[`windows-${options.target}-ffi`];
+    if (rid) {
+      const destDir = path.resolve(DOTNET_DIR, rid, 'native');
+      ensureDirExists(destDir);
+      fs.copyFileSync(windowsDll, path.join(destDir, 'libstatsig_ffi.dll'));
+    }
+    return;
+  }
 
   const libFiles = [
     ...listFiles(BASE_DIR, '**/target/**/release/*.dylib'),
