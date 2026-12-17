@@ -160,9 +160,9 @@ impl CountryLookup {
             None
         });
 
-        let nums: Vec<Option<i64>> = parts.iter().map(|&x| x.parse().ok()).collect();
+        let nums: Vec<Option<u8>> = parts.iter().map(|&x| x.parse().ok()).collect();
         if let (Some(n0), Some(n1), Some(n2), Some(n3)) = (nums[0], nums[1], nums[2], nums[3]) {
-            let ip_number = (n0 * 256_i64.pow(3)) + (n1 << 16) + (n2 << 8) + n3;
+            let ip_number = i64::from(u32::from_be_bytes([n0, n1, n2, n3]));
             return Self::lookup_numeric(ip_number, country_lookup_data);
         }
 
@@ -174,11 +174,11 @@ impl CountryLookup {
         country_lookup_data: &CountryLookupData,
     ) -> Option<DynamicValue> {
         let index = Self::binary_search(ip_address, country_lookup_data);
-        let cc = country_lookup_data.country_codes[index].clone();
+        let cc = country_lookup_data.country_codes.get(index)?;
         if cc == "--" {
             return None;
         }
-        Some(dyn_value!(cc))
+        Some(dyn_value!(cc.clone()))
     }
 
     fn binary_search(value: i64, country_lookup_data: &CountryLookupData) -> usize {
@@ -195,5 +195,100 @@ impl CountryLookup {
         }
 
         min
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        evaluation::evaluator_context::IdListResolution, hashing::HashUtil,
+        specs_response::spec_types::SpecsResponseFull, StatsigUser,
+    };
+    use std::collections::HashMap;
+
+    fn with_loaded_data<T>(f: impl FnOnce(&CountryLookupData) -> T) -> T {
+        CountryLookup::load_country_lookup();
+        let lock = COUNTRY_LOOKUP_DATA.read();
+        let data = lock.as_ref().expect("country lookup data should be loaded");
+        f(data)
+    }
+
+    fn ip_to_number(ip: [i64; 4]) -> i64 {
+        (ip[0] << 24) + (ip[1] << 16) + (ip[2] << 8) + ip[3]
+    }
+
+    fn country_str(value: Option<DynamicValue>) -> Option<String> {
+        value.and_then(|v| v.string_value.map(|s| s.value.to_string()))
+    }
+
+    #[test]
+    fn test_lookup_numeric_past_last_range_returns_none() {
+        with_loaded_data(|data| {
+            let last_range = *data
+                .ip_ranges
+                .last()
+                .expect("ip ranges should not be empty");
+
+            assert_eq!(
+                CountryLookup::binary_search(last_range, data),
+                data.ip_ranges.len()
+            );
+            assert!(CountryLookup::lookup_numeric(last_range, data).is_none());
+            assert!(CountryLookup::lookup_numeric(last_range + 1, data).is_none());
+            assert!(CountryLookup::lookup_numeric(i64::MAX, data).is_none());
+        });
+    }
+
+    #[test]
+    fn test_lookup_numeric_well_formed_ips() {
+        with_loaded_data(|data| {
+            let us = CountryLookup::lookup_numeric(ip_to_number([8, 8, 8, 8]), data);
+            assert_eq!(country_str(us), Some("US".to_string()));
+
+            let broadcast = CountryLookup::lookup_numeric(ip_to_number([255, 255, 255, 255]), data);
+            assert!(broadcast.is_none());
+        });
+    }
+
+    fn lookup_ip(ip: &str) -> Option<String> {
+        CountryLookup::load_country_lookup();
+
+        let user = StatsigUser::with_user_id("user");
+        let user_internal = StatsigUserInternal {
+            user_ref: &user,
+            statsig_instance: None,
+        };
+        let specs = SpecsResponseFull::default();
+        let id_lists = HashMap::new();
+        let hashing = HashUtil::new();
+        let mut context = EvaluatorContext::new(
+            &user_internal,
+            &specs,
+            IdListResolution::MapLookup(&id_lists),
+            &hashing,
+            None,
+            None,
+            false,
+            None,
+            true,
+        );
+
+        let result = country_str(CountryLookup::lookup(ip, &mut context));
+        assert!(context.result.override_reason.is_none(), "ip: {ip}");
+        result
+    }
+
+    #[test]
+    fn test_lookup_well_formed_ip() {
+        assert_eq!(lookup_ip("8.8.8.8"), Some("US".to_string()));
+    }
+
+    #[test]
+    fn test_lookup_rejects_octets_that_carry_into_a_valid_address() {
+        // Each of these sums to 8.8.8.8 (US) if octets are not limited to 0..=255
+        for ip in ["8.8.7.264", "8.8.6.520", "0.0.0.134744072"] {
+            assert_eq!(lookup_ip(ip), None, "ip: {ip}");
+        }
     }
 }
