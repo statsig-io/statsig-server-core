@@ -1,6 +1,6 @@
 import { unzip } from '@/utils/file_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,7 +18,7 @@ export async function analyze(options: PublisherOptions) {
 }
 
 function listFiles(dir: string, pattern: string) {
-  return execSync(`find ${dir} -name "${pattern}"`)
+  return execFileSync('find', [dir, '-name', pattern])
     .toString()
     .trim()
     .split('\n');

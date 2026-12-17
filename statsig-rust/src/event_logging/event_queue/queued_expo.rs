@@ -39,6 +39,8 @@ pub enum UserLoggableOrInternal<'a> {
 pub struct EnqueueExposureOp<'a> {
     user: UserLoggableOrInternal<'a>,
     data: ExposureData,
+    group_name: Option<InternedString>,
+    id_type: Option<InternedString>,
 }
 
 pub struct ExposureData {
@@ -110,6 +112,21 @@ impl<'a> EnqueueExposureOp<'a> {
         );
 
         op.data.rule_passed = Some(rule_passed);
+        op
+    }
+
+    /// Raw Node experiment reads historically use config-style rulePassed hashing.
+    /// Preserve that policy and attach explicit experiment provenance for BYO.
+    pub fn raw_experiment_exposure(
+        user: &'a StatsigUserInternal<'a, 'a>,
+        spec_name: &InternedString,
+        trigger: ExposureTrigger,
+        details: EvaluationDetails,
+        result: Option<EvaluatorResult>,
+    ) -> Self {
+        let assigned = result.as_ref().is_some_and(|r| r.is_experiment_group);
+        let mut op = Self::dynamic_config_exposure(user, spec_name, trigger, details, result);
+        op.data.is_user_in_experiment = Some(assigned);
         op
     }
 
@@ -198,6 +215,8 @@ impl<'a> EnqueueExposureOp<'a> {
             gate_value: None,
         };
 
+        let mut group_name = None;
+        let mut id_type = None;
         if let Some(result) = result {
             data.exposure_info = Some(result_to_extra_exposure_info(&result));
 
@@ -207,12 +226,19 @@ impl<'a> EnqueueExposureOp<'a> {
                 }),
                 None => result.rule_id,
             };
+            group_name = result.group_name;
+            id_type = result.id_type;
             data.version = result.version;
             data.override_spec_name = result.override_config_name;
             data.secondary_exposures = Some(result.secondary_exposures);
         }
 
-        Self { user, data }
+        Self {
+            user,
+            data,
+            group_name,
+            id_type,
+        }
     }
 }
 
@@ -255,11 +281,24 @@ impl<'a> EnqueueExposureOp<'a> {
             gate_value: None,
         };
 
-        Self { user, data }
+        Self {
+            user,
+            data,
+            group_name: partial_raw.group_name,
+            id_type: partial_raw.id_type,
+        }
     }
 }
 
 impl EnqueueOperation for EnqueueExposureOp<'_> {
+    fn adapter_metadata(&self) -> (Option<&str>, Option<&str>, bool) {
+        (
+            self.group_name.as_ref().map(InternedString::as_str),
+            self.id_type.as_ref().map(InternedString::as_str),
+            self.data.is_user_in_experiment == Some(true),
+        )
+    }
+
     fn as_exposure(&self) -> Option<&impl QueuedExposure<'_>> {
         Some(self)
     }

@@ -259,6 +259,10 @@ class StatsigBasePy:
     def get_initialize_details(self) -> InitializeDetails: ...
     def is_initialized(self) -> builtins.bool: ...
     def _INTERNAL_restart_background_tasks_after_fork(self, timeout_ms: builtins.int = 3000) -> builtins.bool: ...
+    def get_exposure_delivery_stats(self) -> typing.Optional[dict]:
+        r"""
+        Experimental delivery counters for the exposure adapter, or None for default HTTP delivery.
+        """
     def flush_events(self) -> typing.Any: ...
     def shutdown(self) -> typing.Any: ...
     def log_event(self, user: StatsigUser, event_name: builtins.str, value: typing.Optional[typing.Any] = None, metadata: typing.Optional[dict] = None) -> None: ...
@@ -462,7 +466,25 @@ class StatsigOptions:
     def id_lists_request_timeout_ms(self) -> typing.Optional[builtins.int]: ...
     @id_lists_request_timeout_ms.setter
     def id_lists_request_timeout_ms(self, value: typing.Optional[builtins.int]) -> None: ...
-    def __new__(cls, specs_url: typing.Optional[builtins.str] = None, specs_sync_interval_ms: typing.Optional[builtins.int] = None, init_timeout_ms: typing.Optional[builtins.int] = None, log_event_url: typing.Optional[builtins.str] = None, disable_all_logging: typing.Optional[builtins.bool] = None, disable_network: typing.Optional[builtins.bool] = None, log_event_connection_reuse: typing.Optional[builtins.bool] = None, event_logging_flush_interval_ms: typing.Optional[builtins.int] = None, event_logging_max_queue_size: typing.Optional[builtins.int] = None, event_logging_max_pending_batch_queue_size: typing.Optional[builtins.int] = None, enable_id_lists: typing.Optional[builtins.bool] = None, enable_dcs_deltas: typing.Optional[builtins.bool] = None, wait_for_user_agent_init: typing.Optional[builtins.bool] = None, wait_for_country_lookup_init: typing.Optional[builtins.bool] = None, disable_country_lookup: typing.Optional[builtins.bool] = None, id_lists_url: typing.Optional[builtins.str] = None, download_id_list_file_api: typing.Optional[builtins.str] = None, id_lists_sync_interval_ms: typing.Optional[builtins.int] = None, fallback_to_statsig_api: typing.Optional[builtins.bool] = None, environment: typing.Optional[builtins.str] = None, service_name: typing.Optional[builtins.str] = None, output_log_level: typing.Optional[builtins.str] = None, global_custom_fields: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool, typing.List[typing.Optional[typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool]]]]]] = None, observability_client: typing.Optional[ObservabilityClientBase] = None, data_store: typing.Optional[DataStoreBase] = None, data_store_key_schema_version: typing.Optional[builtins.str] = None, persistent_storage: typing.Optional[PersistentStorageBaseClass] = None, config_compression_mode: typing.Optional[builtins.str] = None, proxy_config: typing.Optional[ProxyConfig] = None, output_logger_provider: typing.Optional[OutputLoggerProviderBase] = None, spec_adapter_configs: typing.Optional[list] = None, use_third_party_ua_parser: typing.Optional[builtins.bool] = None, disable_disk_access: typing.Optional[builtins.bool] = None, experimental_flags: typing.Optional[builtins.set[builtins.str]] = None, id_lists_request_timeout_ms: typing.Optional[builtins.int] = None, exposure_dedupe_max_keys: typing.Optional[builtins.int] = None) -> StatsigOptions: ...
+    @property
+    def exposure_adapter(self) -> typing.Optional[typing.Any]:
+        r"""
+        Experimental synchronous callback receiving a JSON array of standard events.
+        Return the literal Python True only after accepting the entire batch. Other truthy values
+        (including 1) count as rejection. Every callback must finish. Set a timeout on destination I/O.
+        If Core replaces a stalled call, up to two callbacks can overlap. Two blocked calls
+        prevent further delivery until one returns. Create a new SDK in each forked worker.
+        """
+    @exposure_adapter.setter
+    def exposure_adapter(self, value: typing.Optional[typing.Any]) -> None:
+        r"""
+        Experimental synchronous callback receiving a JSON array of standard events.
+        Return the literal Python True only after accepting the entire batch. Other truthy values
+        (including 1) count as rejection. Every callback must finish. Set a timeout on destination I/O.
+        If Core replaces a stalled call, up to two callbacks can overlap. Two blocked calls
+        prevent further delivery until one returns. Create a new SDK in each forked worker.
+        """
+    def __new__(cls, specs_url: typing.Optional[builtins.str] = None, specs_sync_interval_ms: typing.Optional[builtins.int] = None, init_timeout_ms: typing.Optional[builtins.int] = None, log_event_url: typing.Optional[builtins.str] = None, disable_all_logging: typing.Optional[builtins.bool] = None, disable_network: typing.Optional[builtins.bool] = None, log_event_connection_reuse: typing.Optional[builtins.bool] = None, event_logging_flush_interval_ms: typing.Optional[builtins.int] = None, event_logging_max_queue_size: typing.Optional[builtins.int] = None, event_logging_max_pending_batch_queue_size: typing.Optional[builtins.int] = None, enable_id_lists: typing.Optional[builtins.bool] = None, enable_dcs_deltas: typing.Optional[builtins.bool] = None, wait_for_user_agent_init: typing.Optional[builtins.bool] = None, wait_for_country_lookup_init: typing.Optional[builtins.bool] = None, disable_country_lookup: typing.Optional[builtins.bool] = None, id_lists_url: typing.Optional[builtins.str] = None, download_id_list_file_api: typing.Optional[builtins.str] = None, id_lists_sync_interval_ms: typing.Optional[builtins.int] = None, fallback_to_statsig_api: typing.Optional[builtins.bool] = None, environment: typing.Optional[builtins.str] = None, service_name: typing.Optional[builtins.str] = None, output_log_level: typing.Optional[builtins.str] = None, global_custom_fields: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool, typing.List[typing.Optional[typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool]]]]]] = None, observability_client: typing.Optional[ObservabilityClientBase] = None, data_store: typing.Optional[DataStoreBase] = None, data_store_key_schema_version: typing.Optional[builtins.str] = None, persistent_storage: typing.Optional[PersistentStorageBaseClass] = None, config_compression_mode: typing.Optional[builtins.str] = None, proxy_config: typing.Optional[ProxyConfig] = None, output_logger_provider: typing.Optional[OutputLoggerProviderBase] = None, spec_adapter_configs: typing.Optional[list] = None, use_third_party_ua_parser: typing.Optional[builtins.bool] = None, disable_disk_access: typing.Optional[builtins.bool] = None, experimental_flags: typing.Optional[builtins.set[builtins.str]] = None, id_lists_request_timeout_ms: typing.Optional[builtins.int] = None, exposure_dedupe_max_keys: typing.Optional[builtins.int] = None, exposure_adapter: typing.Optional[typing.Callable[[builtins.str], builtins.bool]] = None) -> StatsigOptions: ...
 
 @typing.final
 class StatsigUser:

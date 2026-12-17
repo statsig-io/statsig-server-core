@@ -117,6 +117,7 @@ pub struct OverrideAdapterConfig {
 #[napi(object, object_to_js = false)]
 pub struct StatsigOptions<'a> {
     pub data_store: Option<DataStore>,
+    pub exposure_adapter: Option<crate::exposure_adapter_napi::ExposureAdapterNapi>,
     #[napi(ts_type = "'v2' | 'v3'")]
     pub data_store_key_schema_version: Option<String>,
 
@@ -200,6 +201,9 @@ impl StatsigOptions<'_> {
 
         self.observability_client = None;
         let inner = StatsigOptionsActual {
+            exposure_adapter: self
+                .exposure_adapter
+                .map(|a| Arc::new(a) as Arc<dyn statsig_rust::exposure_delivery::ExposureAdapter>),
             data_store: self
                 .data_store
                 .map(|store| Arc::new(store) as Arc<dyn DataStoreTrait>),

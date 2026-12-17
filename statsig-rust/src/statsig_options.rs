@@ -46,6 +46,7 @@ pub struct StatsigOptions {
     pub config_compression_mode: Option<ConfigCompressionMode>,
 
     pub event_logging_adapter: Option<Arc<dyn EventLoggingAdapter>>,
+    pub exposure_adapter: Option<Arc<dyn crate::exposure_delivery::ExposureAdapter>>,
 
     #[deprecated]
     pub event_logging_flush_interval_ms: Option<u32>,

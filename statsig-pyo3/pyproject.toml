@@ -11,7 +11,7 @@ classifiers = [
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dynamic = ["version", "description", "license", "authors", "readme"]
-dependencies = ["requests", "typing_extensions"]
+dependencies = ["requests>=2.33.0", "typing_extensions"]
 
 [project.urls]
 homepage = "https://statsig.com"

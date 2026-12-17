@@ -82,6 +82,16 @@ impl ExposureSampling {
         }
     }
 
+    pub fn get_byo_decision(&self, payload: &impl EnqueueOperation) -> EvtSamplingDecision {
+        if payload.as_exposure().is_some_and(|exposure| {
+            self.should_dedupe_exposure(&exposure.create_exposure_sampling_key())
+        }) {
+            EvtSamplingDecision::Deduped
+        } else {
+            EvtSamplingDecision::ForceSampled
+        }
+    }
+
     pub fn get_sampling_decision(
         &self,
         payload: &impl EnqueueOperation,

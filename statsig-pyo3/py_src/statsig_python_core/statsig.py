@@ -1,4 +1,5 @@
 import atexit
+import inspect
 import json
 import os
 import time
@@ -14,7 +15,7 @@ from statsig_python_core import (
     notify_python_fork,
     notify_python_shutdown,
 )
-from typing import Any, Callable, Literal, Optional
+from typing import Any, Callable, Literal, Optional, TypeVar, cast
 from .error_boundary import ErrorBoundary
 from .statsig_types import (
     DynamicConfig,
@@ -131,14 +132,30 @@ if hasattr(os, "register_at_fork"):
 _register_celery_worker_process_init()
 
 
+_StatsigT = TypeVar("_StatsigT", bound="Statsig")
+
+
+def _validate_exposure_adapter(options: Optional[StatsigOptions]) -> None:
+    adapter = options.exposure_adapter if options is not None else None
+    if adapter is not None and (
+        not callable(adapter)
+        or inspect.iscoroutinefunction(adapter)
+        or inspect.iscoroutinefunction(getattr(adapter, "__call__", None))
+    ):
+        raise TypeError("exposure_adapter must be a synchronous callable")
+
+
 class Statsig(StatsigBasePy):
     _statsig_shared_instance = None
 
-    def __new__(cls, sdk_key: str, options: Optional[StatsigOptions] = None):
-        instance = super().__new__(cls, sdk_key, options)
+    def __new__(
+        cls: type[_StatsigT], sdk_key: str, options: Optional[StatsigOptions] = None
+    ) -> _StatsigT:
+        _validate_exposure_adapter(options)
+        instance = super(Statsig, cls).__new__(cls, sdk_key, options)
         ErrorBoundary.wrap(instance)
         _live_statsig_instances.add(instance)
-        return instance
+        return cast(_StatsigT, instance)
 
     # ----------------------------
     #       Shared Instance
@@ -162,7 +179,8 @@ class Statsig(StatsigBasePy):
                 "Statsig shared instance already exists. Call Statsig.remove_shared() before creating a new instance."
             )
 
-        cls._statsig_shared_instance = super().__new__(cls, sdk_key, options)
+        _validate_exposure_adapter(options)
+        cls._statsig_shared_instance = super(Statsig, cls).__new__(cls, sdk_key, options)
         _live_statsig_instances.add(cls._statsig_shared_instance)
         return cls._statsig_shared_instance
 

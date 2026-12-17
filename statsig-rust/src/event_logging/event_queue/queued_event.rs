@@ -15,7 +15,31 @@ use crate::{
     SecondaryExposure,
 };
 
+/// Additional assignment information captured only for adapter delivery.
+#[derive(Default)]
+pub(crate) struct AdapterMetadata {
+    pub(crate) group_name: Option<String>,
+    pub(crate) id_type: Option<String>,
+    pub(crate) is_experiment_group: bool,
+}
+
+impl AdapterMetadata {
+    pub(crate) fn capture(operation: &impl EnqueueOperation) -> Self {
+        let (group_name, id_type, is_experiment_group) = operation.adapter_metadata();
+        Self {
+            group_name: group_name.map(str::to_owned),
+            id_type: id_type.map(str::to_owned),
+            is_experiment_group,
+        }
+    }
+}
+
 pub trait EnqueueOperation {
+    /// Group name, assignment ID type, and experiment membership for adapter delivery.
+    #[doc(hidden)]
+    fn adapter_metadata(&self) -> (Option<&str>, Option<&str>, bool) {
+        (None, None, false)
+    }
     fn is_sdk_diagnostic(&self) -> bool {
         false
     }

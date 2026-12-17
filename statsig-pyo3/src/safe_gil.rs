@@ -22,6 +22,10 @@ pub fn notify_python_fork() {
 pub struct SafeGil;
 
 impl SafeGil {
+    pub(crate) fn is_running() -> bool {
+        PYTHON_RUNNING.load(Ordering::SeqCst)
+    }
+
     pub fn run<F, R>(f: F) -> R
     where
         F: for<'py> FnOnce(Option<Python<'py>>) -> R,

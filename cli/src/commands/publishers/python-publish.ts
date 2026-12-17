@@ -1,6 +1,6 @@
 import { listFiles } from '@/utils/file_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import path from 'node:path';
 
 import { PublisherOptions } from './publisher-options.js';
@@ -57,17 +57,19 @@ export async function publishPython(options: PublisherOptions) {
   Log.stepProgress(`Python: ${pythonVersion}`);
   Log.stepEnd(`Pip: ${pipVersion}`);
 
-  const command = [
-    'maturin upload',
+  const uploadArgs = [
+    'upload',
     '--non-interactive',
     '--skip-existing',
     '--verbose',
-    ...wheelsToUpload.map((file) => `${file}`),
-  ].join(' ');
+  ];
 
   Log.stepBegin('Uploading Wheels to PyPI');
   try {
-    execSync(command, { cwd: options.workingDir, stdio: 'inherit' });
+    execFileSync('maturin', [...uploadArgs, ...wheelsToUpload], {
+      cwd: options.workingDir,
+      stdio: 'inherit',
+    });
     Log.stepEnd('Successfully uploaded wheels to PyPI');
   } catch (e) {
     console.error(e);
@@ -86,16 +88,13 @@ export async function publishPython(options: PublisherOptions) {
 
   Log.stepBegin('Uploading Source Distribution to PyPI');
   Log.stepProgress(source);
-  const sourceCommand = [
-    'maturin upload',
-    '--non-interactive',
-    '--skip-existing',
-    '--verbose',
-    source,
-  ].join(' ');
+  const sourceArgs = [...uploadArgs, source];
 
-  Log.stepProgress(`Running: ${sourceCommand}`);
-  execSync(sourceCommand, { cwd: options.workingDir, stdio: 'inherit' });
+  Log.stepProgress(`Running: maturin ${sourceArgs.join(' ')}`);
+  execFileSync('maturin', sourceArgs, {
+    cwd: options.workingDir,
+    stdio: 'inherit',
+  });
   Log.stepEnd('Successfully uploaded source distribution to PyPI');
 }
 

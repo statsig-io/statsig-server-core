@@ -19,6 +19,14 @@ export declare class StatsigNapiInternal {
   constructor(sdkKey: string, options?: StatsigOptions | undefined | null)
   initialize(): Promise<StatsigResult>
   shutdown(timeoutMs?: number | undefined | null): Promise<StatsigResult>
+  /** Experimental snapshot of HTTP and adapter queue counters. */
+  getDeliveryQueueStats(): DeliveryQueueStats
+  /** Experimental. Flushes HTTP events, including customer events when using default delivery. */
+  flushDiagnostics(timeoutMs?: number | undefined | null): Promise<StatsigResult>
+  /** Experimental snapshot of adapter delivery counters. */
+  getExposureDeliveryStats(): ExposureDeliveryStats | null
+  /** Experimental flush of pending exposure adapter records. */
+  flushExposures(timeoutMs?: number | undefined | null): Promise<ExposureFlushResult>
   flushEvents(): Promise<StatsigResult>
   logEvent(user: StatsigUser, eventName: string, value?: string | number | null, metadata?: Record<string, string | number | boolean | null | undefined> | null | undefined): void
   forwardLogLineEvent(user: StatsigUser, logLevel: 'trace' | 'debug' |'log' | 'info' | 'warn' | 'error', value?: string | undefined | null, metadata?: Record<string, string> | undefined | null): void
@@ -190,6 +198,11 @@ export interface ExperimentGroupsResult {
   groups: Array<ExperimentGroup>
 }
 
+/** POC responsibility transfer: only the structured {accepted:true} result succeeds. */
+export interface ExposureAdapterNapi {
+  send: (records: ExposureRecord[]) => Promise<{ accepted: boolean }>
+}
+
 export interface FeatureGateEvaluationOptions {
   disableExposureLogging?: boolean
 }
@@ -279,6 +292,7 @@ export declare function statsigCaptureLogLine(level: string, payload: Array<stri
 
 export interface StatsigOptions {
   dataStore?: DataStore
+  exposureAdapter?: ExposureAdapterNapi
   dataStoreKeySchemaVersion?: 'v2' | 'v3'
   disableAllLogging?: boolean
   disableCountryLookup?: boolean
@@ -358,7 +372,7 @@ export declare namespace experimental {
     proxyConfig?: ProxyConfig
   }
 }
-// ---- Manually defined typing section ----- 
+// ---- Manually defined typing section -----
 
 export type StickyValues = {
   value: boolean;
@@ -382,3 +396,54 @@ export type SdkEvent =
   | 'experiment_evaluated'
   | 'layer_evaluated'
   | 'specs_updated';
+
+/** Experimental POC projection; never contains SDK credentials or private user attributes. */
+export type ExposureRecord = {
+  version: 1;
+  deliveryId: string;
+  time: number;
+  kind: 'gate' | 'config' | 'experiment' | 'layer_parameter' | 'secondary' | 'event';
+  name: string;
+  ruleID?: string;
+  identity: { userID?: string; customIDs?: Record<string, string> };
+  idType?: string;
+  groupName?: string;
+  groupID?: string;
+  parameterName?: string;
+  allocatedExperiment?: string;
+  isExplicitParameter?: boolean;
+  value?: unknown;
+  eventName?: string;
+  metadata?: Record<string, unknown>;
+  secondaryExposures?: SecondaryExposure[];
+};
+
+export type ExposureFlushResult = {
+  watermark: number; accepted: number; pending: number;
+  terminalUnaccepted: number; deadlineExpired: boolean;
+};
+export type ExposureDeliveryStats = {
+  admitted: number; accepted: number; attempts: number; retryAttempts: number;
+  overflowDrops: number; terminalUnaccepted: number; timeouts: number;
+  /** Available on Core versions with bounded callback recovery. */
+  sealedDrops?: number;
+  lateCompletions: number; lateAccepted: number;
+  pendingCount: number; pendingBytes: number; inFlightCount: number; inFlightBytes: number;
+};
+
+type HttpLaneStats = {
+  admitted: number; accepted: number; terminalUnaccepted: number;
+  overflowDrops: number; retainedCount: number; retainedBytes: number;
+};
+
+export type DeliveryQueueStats = {
+  diagnostics: HttpLaneStats;
+  shared: { retainedCount: number; retainedBytes: number; maxCount: number; maxBytes: number };
+  http: {
+    attempts: number; combinedBatches: number; diagnosticBatches: number;
+    standardBatches: number; failures: number; acceptedStandard: number; acceptedDiagnostics: number;
+  };
+} & (
+  | { mode: 'default'; standard: HttpLaneStats }
+  | { mode: 'byo'; standard: ExposureDeliveryStats }
+);

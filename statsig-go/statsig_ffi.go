@@ -277,8 +277,21 @@ func (ffi *StatsigFFI) updateStatsigMetadata() {
 	)
 }
 
+// libraryLoadFlags returns the dlopen mode used for the Statsig native library.
+//
+// The library is opened with RTLD_LOCAL on purpose. Every symbol the SDK uses
+// is looked up through the handle Dlopen returns, so nothing needs the library
+// in the process-wide symbol scope. RTLD_GLOBAL would also promote the
+// library's dependencies into that scope. On Alpine/musl that includes
+// libgcc_s.so.1, whose __register_frame_info then binds to the weak reference
+// in the startup code of any shared object loaded later. A Go plugin opened
+// after the SDK crashes inside dlopen with SIGSEGV as a result (STADXP-1249).
+func libraryLoadFlags() int {
+	return purego.RTLD_NOW | purego.RTLD_LOCAL
+}
+
 func loadLibrary() (uintptr, error) {
-	flags := purego.RTLD_NOW | purego.RTLD_GLOBAL
+	flags := libraryLoadFlags()
 
 	if p := os.Getenv("STATSIG_LIB_PATH"); p != "" {
 		h, err := purego.Dlopen(p, flags)

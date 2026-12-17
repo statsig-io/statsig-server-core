@@ -1,4 +1,5 @@
 pub mod data_store_napi;
+mod exposure_adapter_napi;
 pub mod gcir_options_napi;
 pub mod observability_client_napi;
 pub mod output_logger_napi;

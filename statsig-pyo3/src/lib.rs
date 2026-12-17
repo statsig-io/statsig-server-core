@@ -1,4 +1,5 @@
 mod data_store_base_py;
+mod exposure_adapter_py;
 mod interned_store_py;
 mod observability_client_base_py;
 mod output_logger_provider_base_py;

@@ -5,7 +5,7 @@ import {
 } from '@/utils/file_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
 import { getRootVersion } from '@/utils/toml_utils.js';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -175,7 +175,7 @@ function alignNodePackage(options: PublisherOptions, distDir: string) {
       for (const file of files) {
         const sourcePath = file;
         const destinationPath = path.resolve(platformDir, destination);
-        execSync(`cp ${sourcePath} ${destinationPath}`);
+        execFileSync('cp', [sourcePath, destinationPath]);
 
         Log.stepProgress(`Copied ${source} to ${platform}/${destination}`);
       }

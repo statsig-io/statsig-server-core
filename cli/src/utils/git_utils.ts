@@ -1,4 +1,3 @@
-import { execSync } from 'child_process';
 import { appendFileSync, existsSync, rmSync } from 'fs';
 import path from 'path';
 import { SimpleGit, simpleGit } from 'simple-git';
@@ -139,7 +138,6 @@ export function setGitHubOutput(name: string, value: string) {
     console.log('Skip writing to github output');
     return;
   }
-  execSync(`echo "${name}=${value}" >> $GITHUB_OUTPUT`);
   appendFileSync(githubOutput, `${name}=${value}\n`);
 }
 //

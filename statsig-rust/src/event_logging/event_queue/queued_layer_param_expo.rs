@@ -39,6 +39,15 @@ impl<'a> EnqueueLayerParamExpoOp<'a> {
 }
 
 impl EnqueueOperation for EnqueueLayerParamExpoOp<'_> {
+    fn adapter_metadata(&self) -> (Option<&str>, Option<&str>, bool) {
+        let layer = self.get_layer_ref();
+        (
+            layer.group_name.as_deref(),
+            Some(layer.id_type.as_str()),
+            false,
+        )
+    }
+
     fn as_exposure(&self) -> Option<&impl QueuedExposure<'_>> {
         Some(self)
     }

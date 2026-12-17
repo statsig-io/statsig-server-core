@@ -5,7 +5,7 @@ import {
 } from '@/utils/docker_utils.js';
 import { BASE_DIR, getRootedPath } from '@/utils/file_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 
 import { BuilderOptions } from './builder-options.js';
 
@@ -53,26 +53,35 @@ export function buildNode(options: BuilderOptions) {
       : '',
   ].join(' ');
 
-  const dockerCommand = [
-    'docker run --rm',
-    options.skipDockerBuild && process.env.GITHUB_ACTIONS === 'true' ? '--pull=never' : '',
-    `--platform ${docker}`,
-    `-v "${BASE_DIR}":/app`,
-    `-v "/tmp:/tmp"`,
-    `-v "/tmp/statsig-server-core/cargo-registry:/usr/local/cargo/registry"`,
-    `-v "/tmp/statsig-server-core/root-cargo-registry:/root/.cargo/registry"`,
-    `-v "/tmp/statsig-server-core/npm-cache:/root/.npm"`,
-    tag,
-    `"cd /app/statsig-node && ${nodeCommand}"`, // && while true; do echo "wait..."; sleep 1000; done
-  ].join(' ');
-
-  const command =
-    isLinux(options.os) && options.docker ? dockerCommand : nodeCommand;
-
   Log.stepBegin(`Executing build command`);
-  Log.stepProgress(command);
 
-  execSync(command, { cwd: nodeDir, stdio: 'inherit' });
+  if (isLinux(options.os) && options.docker) {
+    // The build image's entrypoint is `sh -c`, so the last argument runs inside the container.
+    const dockerArgs = [
+      'run',
+      '--rm',
+      ...(options.skipDockerBuild && process.env.GITHUB_ACTIONS === 'true' ? ['--pull=never'] : []),
+      '--platform',
+      docker,
+      '-v',
+      `${BASE_DIR}:/app`,
+      '-v',
+      '/tmp:/tmp',
+      '-v',
+      '/tmp/statsig-server-core/cargo-registry:/usr/local/cargo/registry',
+      '-v',
+      '/tmp/statsig-server-core/root-cargo-registry:/root/.cargo/registry',
+      '-v',
+      '/tmp/statsig-server-core/npm-cache:/root/.npm',
+      tag,
+      `cd /app/statsig-node && ${nodeCommand}`, // && while true; do echo "wait..."; sleep 1000; done
+    ];
+    Log.stepProgress(`docker ${dockerArgs.join(' ')}`);
+    execFileSync('docker', dockerArgs, { cwd: nodeDir, stdio: 'inherit' });
+  } else {
+    Log.stepProgress(nodeCommand);
+    execSync(nodeCommand, { cwd: nodeDir, stdio: 'inherit' });
+  }
 
   Log.stepEnd(`Built statsig-node`);
 }

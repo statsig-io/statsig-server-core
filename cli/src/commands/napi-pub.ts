@@ -8,8 +8,8 @@ import {
 } from '@/utils/publish_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
 import { getRootVersion } from '@/utils/toml_utils.js';
-import { execSync } from 'child_process';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'fs';
+import { execFileSync, execSync } from 'child_process';
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { glob } from 'glob';
 
 import { CommandBase } from './command_base.js';
@@ -93,7 +93,7 @@ async function moveNodeBinaries() {
     const dir = npmDirs.findIndex((d) => file.includes(d));
     if (dir !== -1) {
       const dirName = npmDirs[dir];
-      execSync(`mv ${file} npm/${dirName}`, { cwd: TEMP_DIR });
+      execFileSync('mv', [file, `npm/${dirName}`], { cwd: TEMP_DIR });
 
       npmDirs.splice(dir, 1);
       mapped.push({ file, dir: dirName });
@@ -101,7 +101,7 @@ async function moveNodeBinaries() {
   });
 
   npmDirs.forEach((dir) => {
-    execSync(`rm -rf npm/${dir}`, { cwd: TEMP_DIR });
+    rmSync(`${TEMP_DIR}/npm/${dir}`, { recursive: true, force: true });
   });
 
   return mapped;

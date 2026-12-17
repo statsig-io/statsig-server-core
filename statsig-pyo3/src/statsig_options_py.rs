@@ -232,6 +232,13 @@ pub struct StatsigOptionsPy {
     // Kept last to preserve positional-argument compatibility for StatsigOptions(...).
     #[pyo3(get, set)]
     pub id_lists_request_timeout_ms: Option<u64>,
+    /// Experimental synchronous callback receiving a JSON array of standard events.
+    /// Return the literal Python True only after accepting the entire batch. Other truthy values
+    /// (including 1) count as rejection. Every callback must finish. Set a timeout on destination I/O.
+    /// If Core replaces a stalled call, up to two callbacks can overlap. Two blocked calls
+    /// prevent further delivery until one returns. Create a new SDK in each forked worker.
+    #[pyo3(get, set)]
+    pub exposure_adapter: Option<Py<PyAny>>,
 }
 
 #[gen_stub_pymethods]
@@ -275,6 +282,7 @@ impl StatsigOptionsPy {
         experimental_flags=None,
         id_lists_request_timeout_ms=None,
         exposure_dedupe_max_keys=None,
+        exposure_adapter=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -314,6 +322,10 @@ impl StatsigOptionsPy {
         experimental_flags: Option<HashSet<String>>,
         id_lists_request_timeout_ms: Option<u64>,
         exposure_dedupe_max_keys: Option<u32>,
+        #[gen_stub(override_type(
+            type_repr = "typing.Optional[typing.Callable[[builtins.str], builtins.bool]]"
+        ))]
+        exposure_adapter: Option<Py<PyAny>>,
     ) -> Self {
         Self {
             specs_url,
@@ -352,6 +364,7 @@ impl StatsigOptionsPy {
             disable_disk_access,
             experimental_flags,
             id_lists_request_timeout_ms,
+            exposure_adapter,
         }
     }
 }
@@ -390,6 +403,11 @@ fn create_inner_statsig_options(
     }
 
     StatsigOptions {
+        exposure_adapter: opts.exposure_adapter.map(|callback| {
+            Arc::new(crate::exposure_adapter_py::PythonExposureAdapter::new(
+                callback,
+            )) as Arc<dyn statsig_rust::exposure_delivery::ExposureAdapter>
+        }),
         specs_url: opts.specs_url.clone(),
         specs_adapter: None,
         specs_sync_interval_ms: opts.specs_sync_interval_ms,

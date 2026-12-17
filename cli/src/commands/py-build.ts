@@ -9,7 +9,7 @@ import {
 } from '@/utils/docker_utils.js';
 import { BASE_DIR, getRootedPath } from '@/utils/file_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 
 import { CommandBase } from './command_base.js';
 
@@ -81,18 +81,22 @@ function buildPyo3Package(options: Options) {
     options.out ? `--out ${options.out}` : '',
   ].join(' ');
 
-  const dockerCommand = [
-    'docker run --rm -it',
-    `--platform ${docker}`,
-    `-v "${BASE_DIR}":/app`,
+  const dockerArgs = [
+    'run',
+    '--rm',
+    '-it',
+    '--platform',
+    docker,
+    '-v',
+    `${BASE_DIR}:/app`,
     tag,
-    `"cd /app/statsig-pyo3 && ${maturinCommand}"`,
-  ].join(' ');
+    `cd /app/statsig-pyo3 && ${maturinCommand}`,
+  ];
 
   Log.stepBegin(`Building Pyo3 Package ${tag}`);
-  Log.stepProgress(dockerCommand);
+  Log.stepProgress(`docker ${dockerArgs.join(' ')}`);
 
-  execSync(dockerCommand, { cwd: pyDir, stdio: 'inherit' });
+  execFileSync('docker', dockerArgs, { cwd: pyDir, stdio: 'inherit' });
 
   Log.stepEnd(`Built Pyo3 Package ${tag}`);
 }

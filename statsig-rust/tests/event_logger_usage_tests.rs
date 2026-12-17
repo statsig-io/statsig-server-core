@@ -435,3 +435,66 @@ fn downstream_can_construct_event_and_batch_literals() {
     };
     assert_eq!(batch.events[0].time, 42);
 }
+
+#[test]
+fn downstream_can_construct_queued_exposure_literals() {
+    use statsig_rust::event_logging::{
+        event_logger::ExposureTrigger,
+        event_queue::{
+            queued_experiment_expo::QueuedExperimentExposureEvent, queued_expo::ExposureData,
+            queued_layer_param_expo::QueuedLayerParamExposureEvent,
+        },
+        exposure_sampling::EvtSamplingDecision,
+    };
+    use statsig_rust::{user::StatsigUserLoggable, EvaluationDetails};
+
+    let experiment = QueuedExperimentExposureEvent {
+        user: StatsigUserLoggable::null(),
+        experiment_name: "experiment".into(),
+        rule_id: "rule".into(),
+        secondary_exposures: None,
+        evaluation_details: EvaluationDetails::unrecognized_no_data(),
+        version: None,
+        exposure_trigger: ExposureTrigger::Auto,
+        sampling_decision: EvtSamplingDecision::ForceSampled,
+        override_config_name: None,
+        exposure_time: 12,
+    };
+    let layer = QueuedLayerParamExposureEvent {
+        user: StatsigUserLoggable::null(),
+        layer_name: "layer".into(),
+        rule_id: "rule".into(),
+        parameter_name: "param".into(),
+        secondary_exposures: None,
+        evaluation_details: EvaluationDetails::unrecognized_no_data(),
+        version: None,
+        exposure_trigger: ExposureTrigger::Auto,
+        sampling_decision: EvtSamplingDecision::ForceSampled,
+        override_config_name: None,
+        is_explicit: false,
+        allocated_experiment: None,
+        exposure_time: 34,
+    };
+    let data = ExposureData {
+        event_name: "statsig::gate_exposure",
+        spec_name: statsig_rust::interned_string::InternedString::from_str_ref("gate"),
+        rule_id: None,
+        exposure_time: 56,
+        trigger: ExposureTrigger::Auto,
+        evaluation_details: EvaluationDetails::unrecognized_no_data(),
+        secondary_exposures: None,
+        undelegated_secondary_exposures: None,
+        version: None,
+        override_spec_name: None,
+        exposure_info: None,
+        gate_value: Some(true),
+        rule_passed: None,
+        is_user_in_experiment: None,
+        parameter_name: None,
+        explicit_params: None,
+        allocated_experiment: None,
+    };
+    assert_eq!(experiment.into_statsig_event_internal().time, 12);
+    assert_eq!(layer.into_statsig_event_internal().time, 34);
+    assert_eq!(data.exposure_time, 56);
+}

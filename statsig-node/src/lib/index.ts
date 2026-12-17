@@ -67,7 +67,41 @@ export class Statsig extends StatsigNapiInternal {
   }
 
   constructor(sdkKey: string, options?: StatsigOptions) {
-    super(sdkKey, options);
+    const adapter = options?.exposureAdapter;
+    let warnedAboutAck = false;
+    const rejectMalformedAck = () => {
+      if (!warnedAboutAck && options?.outputLogLevel !== 'none' && options?.outputLogLevel !== 'error') {
+        warnedAboutAck = true;
+        console.warn('[Statsig] exposureAdapter.send must resolve to exactly { accepted: true } or { accepted: false }.');
+      }
+      return { accepted: false };
+    };
+    // The async boundary converts synchronous throws and malformed/getter results
+    // into explicit failures before crossing NAPI's promise completion boundary.
+    super(sdkKey, adapter ? {
+      ...options,
+      exposureAdapter: {
+        send: async (records) => {
+          let result;
+          try {
+            result = await adapter.send(records);
+          } catch {
+            return { accepted: false };
+          }
+          try {
+            if (result == null || typeof result !== 'object') {
+              return rejectMalformedAck();
+            }
+            const keys = Reflect.ownKeys(result);
+            if (keys.length !== 1 || keys[0] !== 'accepted') return rejectMalformedAck();
+            const accepted = result.accepted;
+            return typeof accepted === 'boolean' ? { accepted } : rejectMalformedAck();
+          } catch {
+            return rejectMalformedAck();
+          }
+        },
+      },
+    } : options);
 
     ErrorBoundary.wrap(this);
     if (options?.consoleCaptureOptions?.enabled) {

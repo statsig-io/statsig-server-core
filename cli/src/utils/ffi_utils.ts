@@ -3,7 +3,7 @@ import { existsSync, unlinkSync, writeFileSync } from 'fs';
 import { BASE_DIR } from '@/utils/file_utils.js';
 import { BuilderOptions } from '@/commands/builders/builder-options.js';
 import { Log } from '@/utils/terminal_utils.js';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import {
   isLinux,
 } from '@/utils/docker_utils.js';
@@ -129,8 +129,9 @@ function signBinary(options: BuilderOptions, outDir: string) {
   try {
     const sigPath = `${binPath}.sig`;
 
-    execSync(
-      `openssl dgst -sha256 -sign "${tmpKeyPath}" -out "${sigPath}" "${binPath}"`,
+    execFileSync(
+      "openssl",
+      ["dgst", "-sha256", "-sign", tmpKeyPath, "-out", sigPath, binPath],
       { cwd: BASE_DIR, stdio: "inherit" }
     );
 

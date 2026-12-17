@@ -484,6 +484,8 @@ impl Statsig {
             "Shutting down Statsig with timeout {}ms",
             timeout.as_millis()
         );
+
+        self.seal_exposure_delivery();
         let start = Instant::now();
         let shutdown_result = tokio::select! {
             () = tokio::time::sleep(timeout) => {
@@ -507,10 +509,11 @@ impl Statsig {
 
                 // A sibling error must not drop an in-flight ID-list drain before
                 // shutting down the shared backend. Preserve errors after all finish.
-                let (id_lists, events, specs) = tokio::join!(
+                let (id_lists, events, specs, _) = tokio::join!(
                     id_list_shutdown,
                     self.event_logger.shutdown(&self.statsig_runtime),
                     self.specs_adapter.inner.shutdown(timeout, &self.statsig_runtime),
+                    self.flush_exposures(timeout),
                 );
                 let adapters = id_lists.and(events).and(specs);
                 let data_store = match &self.shared_data_store {
@@ -532,6 +535,9 @@ impl Statsig {
             }
         };
 
+        if let Some(route) = &self.event_logger.exposure_delivery {
+            route.close();
+        }
         self.has_been_shutdown.store(true, Ordering::SeqCst);
         self.statsig_runtime.shutdown();
         self.background_tasks_started_pid.store(0, Ordering::SeqCst);
@@ -978,10 +984,11 @@ impl Statsig {
 
     pub async fn flush_events(&self) {
         self.ensure_background_tasks_running();
-        let _ = self
-            .event_logger
-            .flush_all_pending_events(&self.statsig_runtime)
-            .await;
+        let _ = tokio::join!(
+            self.event_logger
+                .flush_all_pending_events(&self.statsig_runtime),
+            self.flush_exposures(Duration::from_secs(3)),
+        );
     }
 }
 
@@ -1623,6 +1630,11 @@ impl Statsig {
         }
 
         self.prepare_event_queue_for_current_process();
+        if let Some(route) = &self.event_logger.exposure_delivery {
+            if let Ok(handle) = self.statsig_runtime.get_handle() {
+                route.resume_on_runtime(handle);
+            }
+        }
 
         let statsig_runtime = self.statsig_runtime.clone();
         let runtime_for_closure = statsig_runtime.clone();
@@ -2493,7 +2505,7 @@ impl Statsig {
                 .increment_non_exposure_checks(experiment_name);
         } else {
             self.event_logger
-                .enqueue(EnqueueExposureOp::dynamic_config_exposure(
+                .enqueue(EnqueueExposureOp::raw_experiment_exposure(
                     &user_internal,
                     &interned_experiment_name,
                     ExposureTrigger::Auto,
@@ -3718,12 +3730,42 @@ mod id_list_source_tests;
 mod id_list_recovery_tests;
 
 impl Statsig {
+    pub fn seal_exposure_delivery(&self) {
+        self.event_logger.prepare_standard_queue_for_flush();
+        if let Some(route) = &self.event_logger.exposure_delivery {
+            route.seal();
+        }
+    }
+
+    pub fn get_exposure_delivery_stats(&self) -> serde_json::Value {
+        self.event_logger
+            .exposure_delivery
+            .as_ref()
+            .map_or(serde_json::Value::Null, |r| r.stats())
+    }
+    pub fn flush_exposures(
+        &self,
+        timeout: Duration,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = serde_json::Value> + Send>> {
+        self.event_logger.prepare_standard_queue_for_flush();
+        match &self.event_logger.exposure_delivery {
+            Some(route) => Box::pin(route.flush(timeout)),
+            None => Box::pin(async {
+                serde_json::json!({"watermark":0,"accepted":0,"pending":0,"terminalUnaccepted":0,"deadlineExpired":false})
+            }),
+        }
+    }
+}
+
+impl Statsig {
     /// For the HTTP queue, `retainedBytes` is a conservative wire-size estimate for
     /// pending exposures. Once drained, batches retain their exact serialized event
     /// bytes through retries and in-flight delivery. The count excludes HTTP envelopes.
     pub fn get_delivery_queue_stats(&self) -> serde_json::Value {
         self.event_logger.delivery_queue_stats()
     }
+    /// Flush HTTP events. With default delivery this includes customer events;
+    /// with an exposure adapter the HTTP queue carries SDK diagnostics.
     pub async fn flush_diagnostics(&self, timeout: Duration) -> Result<(), StatsigErr> {
         self.ensure_background_tasks_running();
         match tokio::time::timeout(
@@ -3737,5 +3779,61 @@ impl Statsig {
                 "HTTP queue flush deadline expired".into(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod exposure_shutdown_tests {
+    use super::*;
+    use crate::exposure_delivery::ExposureAdapter;
+
+    #[tokio::test]
+    async fn dropping_sdk_releases_route_and_unresolved_adapter_on_shared_runtime() {
+        let other_sdk = Statsig::new("secret-other", None);
+        assert_unresolved_route_released(true).await;
+        assert_unresolved_route_released(false).await;
+        drop(other_sdk);
+    }
+
+    async fn assert_unresolved_route_released(explicit_shutdown: bool) {
+        struct Never(tokio::sync::Notify);
+        #[async_trait::async_trait]
+        impl ExposureAdapter for Never {
+            async fn send(&self, _: Vec<serde_json::Value>) -> bool {
+                self.0.notify_one();
+                std::future::pending().await
+            }
+        }
+
+        let adapter = Arc::new(Never(tokio::sync::Notify::new()));
+        let sdk = Statsig::new(
+            "secret-test",
+            Some(Arc::new(StatsigOptions {
+                exposure_adapter: Some(adapter.clone()),
+                ..Default::default()
+            })),
+        );
+        let route = Arc::downgrade(sdk.event_logger.exposure_delivery.as_ref().unwrap());
+        sdk.log_event(&StatsigUser::with_user_id("user"), "event", None, None);
+        tokio::time::timeout(Duration::from_secs(2), adapter.0.notified())
+            .await
+            .unwrap();
+        let weak_adapter = Arc::downgrade(&adapter);
+        drop(adapter);
+
+        if explicit_shutdown {
+            let _ = sdk.shutdown_with_timeout(Duration::from_millis(10)).await;
+            let stats = sdk.get_exposure_delivery_stats();
+            assert_eq!(stats["terminalUnaccepted"], 1);
+            assert_eq!(stats["inFlightCount"], 0);
+        }
+        drop(sdk);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while route.upgrade().is_some() || weak_adapter.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("shutdown worker retained the route or adapter after SDK drop");
     }
 }
