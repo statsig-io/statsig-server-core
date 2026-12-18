@@ -1,5 +1,4 @@
 import { BuilderOptions } from '@/commands/builders/builder-options.js';
-import { getArchInfo } from '@/utils/docker_utils.js';
 import { buildFfiHelper, detectTarget } from '@/utils/ffi_utils.js';
 import { BASE_DIR, listFiles } from '@/utils/file_utils.js';
 import { Log } from '@/utils/terminal_utils.js';
@@ -17,9 +16,19 @@ export function buildJava(options: BuilderOptions) {
 
   options.release = true; // default to true
   options.targetProject = 'statsig_java';
-  options.target = detectTarget(options);
-  buildFfiHelper(options);
+  if (options.os !== 'windows') {
+    options.target = detectTarget(options);
+  }
+  const windowsDll = buildFfiHelper(options);
   Log.stepEnd(`Built statsig-java`);
+
+  // A previous Windows target can still be present in the Cargo workspace.
+  if (windowsDll) {
+    const destDir = path.resolve(JAVA_NATIVE_DIR, options.target);
+    ensureDirExists(destDir);
+    fs.copyFileSync(windowsDll, path.join(destDir, path.basename(windowsDll)));
+    return;
+  }
 
   const libFiles = [
     ...listFiles(BASE_DIR, '**/target/**/release/*.dylib'),

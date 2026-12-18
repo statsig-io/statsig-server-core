@@ -7,10 +7,52 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.URL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 public class NativeBinaryResolverTest {
+
+  @Test
+  public void testWindowsNativeClassifiers() throws IOException {
+    String os = NativeBinaryResolver.osName;
+    String arch = NativeBinaryResolver.normalizedArch;
+    try {
+      NativeBinaryResolver.osName = "windows 11";
+      URL packaged = new URL("file:/native/i686-pc-windows-msvc/statsig_ffi.dll");
+      URL custom = new URL("file:/native/x86-pc-windows-msvc/statsig_ffi.dll");
+      ClassLoader loader = resources(packaged);
+      for (String alias : new String[] {"x86", "i386", "i486", "i586", "i686", "ia32"}) {
+        NativeBinaryResolver.normalizedArch = alias;
+        assertEquals(packaged, NativeBinaryResolver.findLibraryResource(loader), alias);
+      }
+      for (String other : new String[] {"x86_64", "aarch64", "unknown"}) {
+        NativeBinaryResolver.normalizedArch = other;
+        assertNull(NativeBinaryResolver.findLibraryResource(loader), other);
+      }
+      NativeBinaryResolver.normalizedArch = "x86";
+      assertEquals(custom, NativeBinaryResolver.findLibraryResource(resources(custom, packaged)));
+      NativeBinaryResolver.osName = "mac os x";
+      assertNull(NativeBinaryResolver.findLibraryResource(loader));
+    } finally {
+      NativeBinaryResolver.osName = os;
+      NativeBinaryResolver.normalizedArch = arch;
+    }
+  }
+
+  private static ClassLoader resources(URL... urls) {
+    return new ClassLoader() {
+      @Override
+      public URL getResource(String name) {
+        for (URL url : urls) {
+          if (url.getPath().equals("/" + name)) {
+            return url;
+          }
+        }
+        return null;
+      }
+    };
+  }
 
   @AfterEach
   public void tearDown() {

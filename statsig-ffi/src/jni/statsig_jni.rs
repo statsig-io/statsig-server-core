@@ -82,12 +82,14 @@ fn create_statsig(
         None => log_d!(TAG, "No options loaded for ref {}", options_ref_u64),
     }
 
-    let mut options = options_jni;
-    if let Some(adapter) = adapter {
-        let options = options.get_or_insert_with(Default::default);
-        std::sync::Arc::make_mut(options).exposure_adapter = Some(adapter);
+    let mut builder = Statsig::builder(sdk_key);
+    if let Some(options) = options_jni {
+        builder = builder.options(options);
     }
-    let inst = Statsig::new(&sdk_key, options);
+    if let Some(adapter) = adapter {
+        builder = builder.exposure_adapter(adapter);
+    }
+    let inst = builder.build();
 
     match InstanceRegistry::register(inst) {
         Some(id) => {

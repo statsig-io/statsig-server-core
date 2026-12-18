@@ -38,13 +38,15 @@ test('default HTTP unchanged; BYO captures assignment identity/time, preserves d
   const a=user('user-d');a.privateAttributes={private:'do-not-leak'};a.custom={custom:'do-not-leak'};
   const before=Date.now();x.sdk.getExperiment(a,'test_experiment_no_targeting');a.userID='switched-B';
   x.sdk.getExperiment(user('user-d'),'test_experiment_no_targeting');
+  x.sdk.logEvent(user('user-d'),'purchase');
   x.sdk.getExperiment(user('suppressed'),'test_experiment_no_targeting',{disableExposureLogging:true});
   x.sdk.manuallyLogExperimentExposure(user('manual'),'test_experiment_no_targeting');
   await x.sdk.flushEvents();
-  assert.equal(records.filter(r=>r.identity.userID==='user-d').length,1);
+  assert.equal(records.filter(r=>r.identity.userID==='user-d'&&r.kind==='experiment').length,1);
+  assert.equal(records.filter(r=>r.kind==='event'&&r.eventName==='purchase').length,1);
   assert(records.some(r=>r.identity.userID==='manual'));
   assert(!records.some(r=>r.identity.userID==='suppressed'));
-  const r=records.find(r=>r.identity.userID==='user-d');assert.equal(r.kind,'experiment');assert(r.groupName);assert.equal(r.idType,'userID');
+  const r=records.find(r=>r.identity.userID==='user-d'&&r.kind==='experiment');assert.equal(r.kind,'experiment');assert(r.groupName);assert.equal(r.idType,'userID');
   assert(r.time>=before&&r.time<=Date.now());assert(!JSON.stringify(records).includes('do-not-leak'));assert(!JSON.stringify(records).includes('secret-synthetic'));
   assert(!x.requests.flatMap(r=>r.body?.events??[]).some(e=>e.eventName==='statsig::config_exposure'));
   await x.close();

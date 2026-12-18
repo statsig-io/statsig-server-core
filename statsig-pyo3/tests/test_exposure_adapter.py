@@ -60,11 +60,12 @@ def test_assignments_actions_and_diagnostics(httpserver):
         ]
         assert all(r["groupID"] == groups[r["groupName"]] for r in assignments)
         assert "private-marker" not in json.dumps(records)
-        assert any(
-            r.get("eventName") == "statsig::diagnostics"
-            and r.get("value") == "customer"
+        actions = [
+            r
             for r in records
-        )
+            if r["kind"] == "event" and r.get("eventName") == "statsig::diagnostics"
+        ]
+        assert [r.get("value") for r in actions] == ["customer"]
         events = server.get_logged_events(include_diagnostics=True)
         assert events and all(
             e["eventName"] == "statsig::diagnostics" and e.get("value") != "customer"
@@ -99,7 +100,8 @@ def test_shutdown_retries_with_stable_id_and_retains_callable(monkeypatch):
     sdk.log_event(StatsigUser("retry"), "action")
     assert sdk.shutdown().wait(10)
     assert errors == [ValueError]
-    assert sdk.get_exposure_delivery_stats()["accepted"] == 1
+    stats = sdk.get_exposure_delivery_stats()
+    assert stats is not None and stats["accepted"] == 1
     assert len(attempts) == 3
     assert len({delivery_id for delivery_id, _ in attempts}) == 1
     assert all(thread != caller for _, thread in attempts)
