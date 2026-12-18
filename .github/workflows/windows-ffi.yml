@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/windows-ffi.yml'
       - '.github/scripts/test-windows-ffi.ps1'
+      - '.github/scripts/package-windows-ffi.sh'
+      - 'statsig-java/build.gradle'
+      - 'statsig-dotnet/src/Native/**'
+      - 'cli/src/utils/file_utils.ts'
       - '.github/workflows/build.yml'
       - 'cli/src/commands/builders/ffi-builder.ts'
       - 'cli/src/commands/builders/java-builder.ts'
@@ -48,6 +52,10 @@ jobs:
         working-directory: cli
         run: pnpm exec tsx --test tests/windows-ffi.test.ts tests/release-artifacts.test.ts
 
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          java-version: '11'
+          distribution: 'adopt'
       - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
         with:
           repo-token: ${{ github.token }}
@@ -71,3 +79,25 @@ jobs:
       - name: Exercise x64 DLL in 64-bit Windows PowerShell
         shell: pwsh
         run: '& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File .github/scripts/test-windows-ffi.ps1 x64'
+
+      # Build the Java JARs, NuGet packages and FFI ZIPs as the publishers do, without
+      # signing or uploading, then load the DLL each one actually contains.
+      - name: Package Java, NuGet and FFI archives and extract their DLLs
+        shell: bash
+        run: .github/scripts/package-windows-ffi.sh
+      - name: Load each packaged x86 DLL in 32-bit Windows PowerShell
+        shell: pwsh
+        run: |
+          foreach ($kind in 'java', 'dotnet', 'ffi') {
+            $dll = (Get-ChildItem -Recurse -File -Filter '*statsig_ffi.dll' "build/packaged/$kind-x86").FullName
+            & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File .github/scripts/test-windows-ffi.ps1 x86 -PackagedDll $dll
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Load each packaged x64 DLL in 64-bit Windows PowerShell
+        shell: pwsh
+        run: |
+          foreach ($kind in 'java', 'dotnet', 'ffi') {
+            $dll = (Get-ChildItem -Recurse -File -Filter '*statsig_ffi.dll' "build/packaged/$kind-x64").FullName
+            & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File .github/scripts/test-windows-ffi.ps1 x64 -PackagedDll $dll
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

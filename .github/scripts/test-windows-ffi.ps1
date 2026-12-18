@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('x86', 'x64')]
-    [string]$Architecture
+    [string]$Architecture,
+
+    # A DLL extracted from a built package. It must be the build output, byte for byte.
+    [string]$PackagedDll
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +26,16 @@ foreach ($staged in @(
     }
 }
 
+$source = 'build output'
+if ($PackagedDll) {
+    $packaged = (Resolve-Path -LiteralPath $PackagedDll).Path
+    if ((Get-FileHash -LiteralPath $packaged).Hash -ne $hash) {
+        throw "Packaged DLL differs from the $Architecture build at $packaged"
+    }
+    $dll = $packaged
+    $source = 'packaged DLL'
+}
+
 # Use the exact build output and C ABI. Creating a user requires no SDK key or network.
 Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;
@@ -40,4 +53,4 @@ if ($handle -eq 0) {
     throw "Failed to create a user via $dll"
 }
 [StatsigSmoke]::statsig_user_release($handle)
-Write-Host "Created and released a user in a $expectedBits-bit process using $dll (SHA256 $hash)"
+Write-Host "Created and released a user in a $expectedBits-bit process using $source $dll (SHA256 $hash)"
