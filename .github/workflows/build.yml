@@ -356,6 +356,13 @@ jobs:
           - dotnet
           - go
           - cpp
+        # STADXP-1266: omit both mirror releases for stable 0.26.0 only.
+        # Keep the shared FFI publisher and all build and test jobs.
+        exclude: >-
+          ${{ fromJSON(
+            (github.event.release.tag_name == '0.26.0' || github.event.release.tag_name == 'v0.26.0')
+            && '[{"package":"php"},{"package":"cpp"}]' || '[]'
+          ) }}
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -1,12 +1,7 @@
-use std::env;
+mod utils;
 
 use statsig_rust::Statsig;
-
-fn get_sdk_key() -> String {
-    let key = env::var("test_api_key").expect("test_api_key environment variable not set");
-    assert!(key.starts_with("secret-9IWf"));
-    key
-}
+use utils::helpers::get_sdk_key;
 
 #[tokio::test]
 async fn test_get_feature_gate_list() {

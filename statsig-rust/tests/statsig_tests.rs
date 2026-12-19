@@ -1,6 +1,7 @@
 mod utils;
 use more_asserts::assert_ge;
-use std::{collections::HashMap, env, sync::Arc, thread::sleep, time::Duration};
+use std::{collections::HashMap, sync::Arc, thread::sleep, time::Duration};
+use utils::helpers::get_sdk_key;
 use utils::mock_event_logging_adapter::MockEventLoggingAdapter;
 use utils::mock_specs_adapter::MockSpecsAdapter;
 
@@ -9,12 +10,6 @@ use statsig_rust::{
     SpecsSource, Statsig, StatsigHttpIdListsAdapter, StatsigOptions, StatsigUser,
     StatsigUserBuilder,
 };
-
-fn get_sdk_key() -> String {
-    let key = env::var("test_api_key").expect("test_api_key environment variable not set");
-    assert!(key.starts_with("secret-9IWf"));
-    key
-}
 
 #[tokio::test]
 async fn test_check_gate() {

@@ -1,5 +1,21 @@
 # SDK release failure audit and recovery plan
 
+## Stable 0.26.0 publishing exception
+
+For the 0.26.0 release only, omit the PHP and C++ mirrors. The PHP installer
+selects a different native version and the default C++ download URL fails.
+Track fixes in STADXP-1433 through STADXP-1436.
+
+1. Confirm the release commit includes the exclusion in `build.yml` before
+   tagging. It applies to `0.26.0` and `v0.26.0`. Beta, RC and later release
+   tags retain the full matrix. Keep normal build, test and Kong checks.
+2. Verify seven matrix publishers (Node, Python, Java, FFI, Elixir, .NET and
+   Go) plus the separate Rust workflow. Check the exact published versions.
+3. Confirm neither mirror received a 0.26.0 tag or release. Record PHP and
+   C++ as intentionally omitted in the release report and customer notes.
+   Exclude them from manual CLI retries and missing-package recovery. The
+   workflow exclusion does not apply to direct CLI invocations.
+
 ## Verified release state
 
 The 0.24.1 public tag names `a3078386c9ed83eb2e8a3d701138efeed680bcf8`.

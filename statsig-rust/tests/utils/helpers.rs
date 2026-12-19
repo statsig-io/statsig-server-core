@@ -2,6 +2,17 @@ use serde_json::{Map, Value};
 use std::fs;
 use std::path::PathBuf;
 
+pub fn get_sdk_key() -> String {
+    let key = std::env::var("test_api_key").unwrap_or_else(|_| panic!("test_api_key must be set"));
+    // CI rotates the key. Only the server key type is stable.
+    assert!(
+        key.strip_prefix("secret-")
+            .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains(char::is_whitespace)),
+        "test_api_key must be a server SDK key"
+    );
+    key
+}
+
 pub fn enforce_array(value: &Value) -> Vec<Value> {
     value.as_array().unwrap().clone()
 }

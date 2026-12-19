@@ -10,7 +10,7 @@ lazy_static! {
     static ref STATSIG_METADATA: RwLock<StatsigMetadata> = RwLock::new(StatsigMetadata::new());
 }
 
-pub const SDK_VERSION: &str = "0.25.1-rc.2612181822";
+pub const SDK_VERSION: &str = "0.26.0";
 
 const TAG: &str = stringify!(StatsigMetadata);
 
